@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using BareProx.Models;
 
 namespace BareProx.Services
@@ -26,7 +25,7 @@ namespace BareProx.Services
     public interface INetappSnapmirrorService 
     {
         // --- SnapMirror and replication ---
-        Task SyncSnapMirrorRelationsAsync(CancellationToken ct = default);
+        Task<IReadOnlyDictionary<int, DateTime>> SyncSnapMirrorRelationsAsync(CancellationToken ct = default);
         Task<SnapMirrorPolicy?> SnapMirrorPolicyGet(int controllerId, string policyUuid, CancellationToken ct = default);
         Task<SnapMirrorRelation> GetSnapMirrorRelationAsync(string relationshipUuid, CancellationToken ct = default);
         Task<bool> TriggerSnapMirrorUpdateAsync(string relationshipUuid, CancellationToken ct = default);

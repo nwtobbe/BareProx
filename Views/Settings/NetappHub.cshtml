@@ -1,23 +1,60 @@
-﻿@using BareProx.Models
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@using BareProx.Models
 @model NetappHubViewModel
 
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
 @{
+    var canManageInfrastructure = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.InfrastructureManage)).Succeeded;
     ViewData["Title"] = "NetApp – Clusters & SVM:s";
     var hasSelection = Model.Selected != null;
 }
 
 <style>
-    #controllersTable tbody tr.row-link {
-        cursor: pointer;
-    }
-
-        #controllersTable tbody tr.row-link:hover {
-            background-color: rgba(0,0,0,.03);
-        }
-
+    #pane-vols .volume-muted { color: var(--app-muted); }
+    #pane-vols .svm-item { overflow: hidden; }
+    #pane-vols .svm-item .card-header { padding: .6rem 1rem; }
+    #pane-vols .volume-svm-toggle { color: var(--app-ink); padding: .35rem 0; border: 0; }
+    #pane-vols .volume-svm-toggle:focus-visible { outline: 2px solid var(--app-accent); }
+    #pane-vols .volume-expand-icon::before { content: "+"; }
+    #pane-vols .volume-svm-toggle[aria-expanded="true"] .volume-expand-icon::before { content: "−"; }
+    #pane-vols .volume-counter { color: var(--app-ink); border: 1px solid var(--app-line); border-radius: 2rem; padding: .2rem .65rem; font-size: var(--fs-xs); }
+    #pane-vols .volume-empty { color: var(--app-muted); padding: 1.25rem; border: 1px dashed var(--app-line); border-radius: .5rem; }
+    #pane-vols .volume-selection-table { color: var(--app-ink); --bs-table-color: var(--app-ink); --bs-table-bg: transparent; }
+    #pane-vols .volume-selection-table > :not(caption) > * > * { color: var(--app-ink); background: transparent; border-color: var(--app-line); padding: .85rem 1.25rem; vertical-align: middle; box-shadow: none; }
+    #pane-vols .volume-selection-table thead th { color: var(--app-muted); font-size: var(--fs-xs); }
+    #pane-vols .volume-selection-table tbody tr:last-child td { border-bottom: 0; }
+    #pane-vols .volume-selection-table tbody tr:has(input:checked) { background: var(--app-selected, var(--app-hover)); }
+    #pane-vols .volume-selection-table .form-check { margin-bottom: 0; }
+    #pane-vols .form-check-input:disabled ~ .volume-label { opacity: 1; cursor: default; }
+    #pane-vols .volume-label { cursor: pointer; overflow-wrap: anywhere; }
+    #pane-vols .volume-name { font-weight: 600; }
+    #pane-vols .volume-uuid { font-size: var(--fs-xs); margin-top: .15rem; }
+    #pane-vols .volume-locked-hint { display: inline-block; margin-top: .25rem; }
     /* visual hint for locked (in-use) volumes */
     .volume-locked-hint {
-        font-size: .825rem;
+        font-size: var(--fs-sm);
         opacity: .8;
         margin-left: .35rem;
         white-space: nowrap;
@@ -30,10 +67,17 @@
     }
 </style>
 
-<div class="d-flex align-items-center justify-content-between mb-3">
-    <h2 class="mb-0">NetApp – Cluster & SVM:s</h2>
-    <span class="text-muted">@((Model.Controllers?.Count() ?? 0)) total</span>
-</div>
+<div class="netapp-settings infrastructure-settings">
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div>
+        <h1 class="mb-1">NetApp clusters &amp; SVMs</h1>
+        <p class="settings-subtitle mb-0">Manage ONTAP connections, credentials, and selected backup volumes.</p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <a asp-controller="StorageMaintenance" asp-action="Index" class="btn btn-sm btn-outline-secondary">Review stale storage &amp; moved replicas</a>
+        <span class="settings-context">@((Model.Controllers?.Count() ?? 0)) configured</span>
+    </div>
+</header>
 
 @if (!string.IsNullOrWhiteSpace(Model.Message))
 {
@@ -46,7 +90,7 @@
 <ul class="nav nav-tabs" id="naTabs" role="tablist">
     <li class="nav-item" role="presentation">
         <!-- link clears selection -->
-        <a class="nav-link active" id="tab-list" href="@Url.Action("NetappHub", "Settings")" role="tab">Clusters & SVM:s</a>
+        <a class="nav-link active" id="tab-list" href="@Url.Action("NetappHub", "Settings")" role="tab">Clusters &amp; SVMs</a>
     </li>
     <li class="nav-item @(hasSelection ? "" : "d-none")" role="presentation" id="nav-edit">
         <button class="nav-link" id="tab-edit" data-bs-toggle="tab" data-bs-target="#pane-edit" type="button" role="tab">Edit</button>
@@ -60,60 +104,49 @@
     <!-- TAB: Controllers -->
     <div class="tab-pane fade show active" id="pane-list" role="tabpanel" aria-labelledby="tab-list">
 
-        <div class="small text-muted mb-2">
-            Tip: click a row to edit. Use “Volumes” to jump straight to volume selection.
-        </div>
-
+        <section class="card controller-inventory settings-inventory mb-3" aria-labelledby="controllerInventoryTitle">
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-3">
+                <div>
+                    <h2 id="controllerInventoryTitle" class="h5 mb-1">ONTAP connections</h2>
+                    <p class="controller-detail small mb-0">Select a row to manage its connection and backup volumes.</p>
+                </div>
+                <button type="button" class="btn btn-primary btn-sm" disabled="@(!canManageInfrastructure)" data-bs-toggle="modal" data-bs-target="#addControllerModal">Add controller</button>
+            </div>
         <div class="table-responsive">
-            <table class="table table-hover align-middle" id="controllersTable">
-                <thead class="table-light">
+            <table class="table align-middle mb-0" id="controllersTable">
+                <thead>
                     <tr>
-                        <th>Display Name</th>
-                        <th>IP / FQDN</th>
-                        <th>Role</th>
-                        <th class="text-end">Actions</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">IP / FQDN</th>
+                        <th scope="col">Role</th>
                     </tr>
                 </thead>
                 <tbody>
+                    @if (!(Model.Controllers?.Any() ?? false))
+                    {
+                        <tr><td colspan="3" class="settings-empty">
+                            <strong class="d-block mb-1">No NetApp connection configured</strong>
+                            <span class="controller-detail">Add an ONTAP cluster or SVM to get started.</span>
+                        </td></tr>
+                    }
                     @foreach (var c in Model.Controllers ?? Enumerable.Empty<NetappController>())
                     {
                         var isPrimary = c.IsPrimary;
-                        var roleBadge = isPrimary ? "primary" : "secondary";
                         var roleText = isPrimary ? "Primary" : "Secondary";
                         var editUrl = Url.Action("NetappHub", "Settings", new { selectedId = c.Id }) + "#pane-edit";
-                        var volsUrl = Url.Action("NetappHub", "Settings", new { selectedId = c.Id, tab = "vols" }) + "#pane-vols";
                         <tr class="row-link" data-url="@editUrl">
                             <td>
-                                <div class="fw-semibold">@c.Hostname</div>
-                                <div class="small text-muted">ID: @c.Id</div>
-                                <div class="small">
-                                    <a href="@volsUrl" class="link-secondary row-vols-link">Volumes</a>
-                                </div>
+                                <a class="controller-name text-reset text-decoration-none" href="@editUrl">@c.Hostname</a>
+                                <div class="small controller-detail">ID: @c.Id</div>
                             </td>
                             <td>@c.IpAddress</td>
-                            <td><span class="badge bg-@roleBadge">@roleText</span></td>
-                            <td class="text-end">
-                                <button type="button"
-                                        class="btn btn-sm btn-outline-danger delete-ctrl-btn"
-                                        data-id="@c.Id"
-                                        data-name="@c.Hostname">
-                                    Delete
-                                </button>
-                            </td>
+                            <td><span class="controller-role" data-role="@(isPrimary ? "primary" : "secondary")">@roleText</span></td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
-
-        <hr class="my-4" />
-
-        <!-- Add button (left-aligned), opens modal wizard -->
-        <div class="mb-2">
-            <button class="btn btn-success" data-bs-toggle="modal" data-bs-target="#addControllerModal">
-                Add
-            </button>
-        </div>
+        </section>
     </div> <!-- /pane-list -->
     <!-- TAB: Edit -->
     <div class="tab-pane fade" id="pane-edit" role="tabpanel" aria-labelledby="tab-edit">
@@ -124,27 +157,29 @@
         else
         {
             var m = Model.Selected!;
-            <div class="card">
-                <div class="card-header">Edit — @m.Hostname</div>
+            <div class="row g-4">
+              <div class="col-lg-6">
+                <div class="card">
+                <div class="card-header">Controller connection <span class="controller-detail fw-normal">· @m.Hostname</span></div>
                 <div class="card-body">
-                    <form asp-action="Edit" asp-controller="Settings" method="post" class="row g-3 needs-validation" novalidate>
+                    <form asp-action="Edit" asp-controller="Settings" method="post" class="row g-3 needs-validation form-content-width" novalidate>
                         @Html.AntiForgeryToken()
                         <input type="hidden" name="Id" value="@m.Id" />
 
                         <!-- Row 1 -->
-                        <div class="col-md-6">
+                        <div class="col-12">
                             <label class="form-label">Display name</label>
-                            <input name="Hostname" class="form-control" value="@m.Hostname" required maxlength="128" />
+                            <input name="Hostname" class="form-control field-md" value="@m.Hostname" required maxlength="128" />
                             <div class="invalid-feedback">Required.</div>
                         </div>
-                        <div class="col-md-6">
+                        <div class="col-12">
                             <label class="form-label">IP / FQDN – Cluster/SVM Management</label>
-                            <input name="IpAddress" class="form-control" value="@m.IpAddress" required />
+                            <input name="IpAddress" class="form-control field-md" value="@m.IpAddress" required />
                             <div class="invalid-feedback">Required.</div>
                         </div>
 
                         <!-- Row 2: Primary + creds -->
-                        <div class="col-md-6">
+                        <div class="col-12">
                             <div class="form-check mb-3 mt-1">
                                 @Html.CheckBox("IsPrimary", m.IsPrimary, new { @class = "form-check-input", id = "IsPrimaryEdit" })
                                 <label class="form-check-label" for="IsPrimaryEdit">Primary</label>
@@ -152,26 +187,36 @@
 
                             <div class="mb-3">
                                 <label class="form-label">Username</label>
-                                <input name="Username" class="form-control" value="@m.Username" required />
+                                <input name="Username" class="form-control field-md" value="@m.Username" required />
                                 <div class="invalid-feedback">Required.</div>
                             </div>
 
                             <div class="mb-1">
                                 <label class="form-label">New Password</label>
-                                <input name="PasswordHash" type="password" class="form-control" autocomplete="new-password" />
+                                <input name="PasswordHash" type="password" class="form-control field-md" autocomplete="new-password" />
                                 <div class="form-text">Leave blank to keep the current password.</div>
                             </div>
                         </div>
 
-                        <!-- Right column reserved -->
-                        <div class="col-md-6"></div>
-
                         <div class="col-12 d-flex gap-2">
-                            <button class="btn btn-primary">Save</button>
+                            <button type="submit" class="btn btn-primary" disabled="@(!canManageInfrastructure)">Save</button>
                             <a asp-action="NetappHub" asp-controller="Settings" class="btn btn-outline-secondary">Cancel</a>
                         </div>
                     </form>
                 </div>
+                <div class="card-footer d-flex flex-wrap justify-content-end align-items-center gap-3">
+                    @{
+                        var deleteReason = Model.ControllerDeletionBlockReason ??
+                            (!canManageInfrastructure ? "You do not have permission to delete this controller." : null);
+                    }
+                    <span class="d-inline-block" title="@deleteReason" tabindex="@(deleteReason != null ? "0" : null)"
+                          aria-label="@(deleteReason != null ? "Delete controller: " + deleteReason : null)">
+                        <button type="button" class="btn btn-sm btn-outline-danger delete-ctrl-btn @(deleteReason != null ? "pe-none" : "")" disabled="@(deleteReason != null)"
+                                data-id="@m.Id" data-name="@m.Hostname">Delete controller</button>
+                    </span>
+                </div>
+                </div>
+              </div>
             </div>
         }
     </div>
@@ -185,9 +230,12 @@
         else
         {
             <div class="card">
-                <div class="card-header d-flex align-items-center justify-content-between">
-                    <span>Exported Volumes</span>
-                    <div class="d-flex gap-2">
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+                    <div>
+                        <h2 class="h5 mb-1">Select volumes</h2>
+                        <p class="controller-detail small mb-0">Choose backup volumes for @Model.Selected!.Hostname.</p>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
                         <button class="btn btn-sm btn-outline-secondary" id="expandAll" type="button">Expand all</button>
                         <button class="btn btn-sm btn-outline-secondary" id="collapseAll" type="button">Collapse all</button>
                     </div>
@@ -202,25 +250,26 @@
 
                     <div class="row g-2 align-items-end mb-3">
                         <div class="col-md-8">
-                            <label class="form-label">Search</label>
-                            <input id="volSearch" type="text" class="form-control" placeholder="Filter by SVM / volume / IP...">
-                            <div class="form-text">🔒 Volumes used by schedules are locked to prevent accidental removal.</div>
+                            <label class="form-label" for="volSearch">Search volumes</label>
+                            <input id="volSearch" type="search" class="form-control field-md" placeholder="Filter by SVM / volume / IP...">
+                            <div class="form-text">Volumes used by schedules stay selected and cannot be removed here.</div>
                         </div>
                     </div>
 
-                    <div id="volume-list-container">
+                    <div id="volume-list-container" data-dirty-guard>
                         <div class="text-muted">Loading available volumes…</div>
                     </div>
 
                     <input type="hidden" id="netappControllerId" value="@Model.Selected!.Id" />
-                    <div class="d-flex justify-content-end mt-3">
-                        <button class="btn btn-success" id="saveVolumes" type="button">Save Selected Volumes</button>
+                    <div class="settings-save-bar d-flex justify-content-end mt-3">
+                        <button class="btn btn-primary" id="saveVolumes" type="button" disabled="@(!canManageInfrastructure)">Save selected volumes</button>
                     </div>
                 </div>
             </div>
         }
     </div>
 </div>
+</div> <!-- /netapp-settings -->
 
 <!-- Hidden anti-forgery form for JS posts -->
 <form id="__afTokenForm" method="post" class="d-none">
@@ -231,7 +280,7 @@
 <div class="modal fade" id="addControllerModal" tabindex="-1" aria-labelledby="addControllerLabel" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
-            <form id="addControllerForm" asp-action="Create" asp-controller="Settings" method="post" class="needs-validation" novalidate>
+            <form id="addControllerForm" asp-action="Create" asp-controller="Settings" method="post" class="needs-validation form-content-width" novalidate>
                 @Html.AntiForgeryToken()
 
                 <div class="modal-header">
@@ -257,12 +306,12 @@
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label">Display name</label>
-                                <input name="Hostname" id="acHostname" class="form-control" required maxlength="128" />
+                                <input name="Hostname" id="acHostname" class="form-control field-md" required maxlength="128" />
                                 <div class="invalid-feedback">Display name is required.</div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">IP / FQDN – Cluster/SVM Management</label>
-                                <input name="IpAddress" id="acIp" class="form-control" required />
+                                <input name="IpAddress" id="acIp" class="form-control field-md" required />
                                 <div class="invalid-feedback">IP / FQDN is required.</div>
                             </div>
                         </div>
@@ -273,12 +322,12 @@
                         <div class="row g-3">
                             <div class="col-md-6">
                                 <label class="form-label">Username</label>
-                                <input name="Username" id="acUser" class="form-control" required />
+                                <input name="Username" id="acUser" class="form-control field-md" required />
                                 <div class="invalid-feedback">Username is required.</div>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label">Password</label>
-                                <input name="PasswordHash" id="acPass" type="password" class="form-control" autocomplete="new-password" required />
+                                <input name="PasswordHash" id="acPass" type="password" class="form-control field-md" autocomplete="new-password" required />
                                 <div class="invalid-feedback">Password is required.</div>
                             </div>
                             <div class="col-md-12">
@@ -295,7 +344,7 @@
                     <div class="me-auto small text-muted" id="addControllerHint"></div>
                     <button type="button" class="btn btn-outline-secondary" id="acBack" disabled>Back</button>
                     <button type="button" class="btn btn-primary" id="acNext">Next</button>
-                    <button type="submit" class="btn btn-success d-none" id="acSubmit">Add</button>
+                    <button type="submit" class="btn btn-primary d-none" id="acSubmit" disabled="@(!canManageInfrastructure)">Add</button>
                 </div>
             </form>
         </div>
@@ -457,7 +506,7 @@
                             cb.checked = true;
                             cb.disabled = true;
                             cb.dataset.locked = "1";
-                            cb.title = "This volume is used by at least one backup schedule.";
+                            cb.title = "This volume is used by migration or backups.";
 
                             let label = cb.nextElementSibling;
                             if (!label || (label.tagName !== 'LABEL' && !label.classList.contains('volume-label'))) {
@@ -466,7 +515,7 @@
                             if (label && !label.querySelector('.volume-locked-hint')) {
                                 const hint = document.createElement('span');
                                 hint.className = 'volume-locked-hint text-muted';
-                                hint.innerText = '🔒 in use by schedule';
+                                hint.innerText = 'Used by migration or backups';
                                 label.appendChild(hint);
                             }
 
@@ -485,11 +534,25 @@
             const btnCollapse = document.getElementById('collapseAll');
 
             function applyFilter() {
-                const q = (search?.value || '').toLowerCase();
-                container.querySelectorAll('.list-group .list-group .list-group-item').forEach(li => {
-                    const text = (li.textContent || '').toLowerCase();
-                    li.style.display = text.includes(q) ? '' : 'none';
+                const q = (search?.value || '').trim().toLowerCase();
+                let matches = 0;
+                container.querySelectorAll('.svm-item').forEach(item => {
+                    const svmMatches = (item.dataset.svm || '').toLowerCase().includes(q);
+                    let visible = 0;
+                    item.querySelectorAll('.volume-row').forEach(row => {
+                        const match = !q || svmMatches || (row.textContent || '').toLowerCase().includes(q);
+                        row.hidden = !match;
+                        if (match) visible++;
+                    });
+                    item.hidden = !!q && visible === 0;
+                    matches += visible;
+                    if (q && visible) {
+                        const collapse = item.querySelector('.collapse');
+                        if (collapse) bootstrap.Collapse.getOrCreateInstance(collapse, { toggle: false }).show();
+                    }
                 });
+                const empty = container.querySelector('#volumeFilterEmpty');
+                if (empty) empty.hidden = !q || matches > 0;
             }
 
             function toggleAll(expand) {
@@ -540,11 +603,12 @@
                  });
 
                 if (resp.ok) {
+                    window.BareProxDirtyGuard?.clear(container);
                     alert("Volumes saved.");
                     window.location = '@Url.Action("NetappHub", "Settings")' +
                         `?selectedId=${encodeURIComponent(controllerId)}&tab=vols#pane-vols`;
                 } else {
-                    alert("Failed to save volumes.");
+                    alert((await resp.text()) || "Failed to save volumes.");
                 }
             });
         })();
@@ -670,7 +734,7 @@
 
             document.addEventListener('click', function (e) {
                 const btn = e.target.closest('.delete-ctrl-btn');
-                if (!btn) return;
+                if (!btn || btn.disabled) return;
 
                 e.preventDefault();
                 e.stopPropagation();

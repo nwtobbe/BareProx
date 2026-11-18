@@ -6,6 +6,75 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project ~adheres to [Semantic Versioning](https://semver.org/).
 
 
+## [2.0.2611.29] - 2026-10-29
+
+## Note from the author: 
+Version 2 is a major release with many new features and changes. 
+I’ve listed the main ones below, and I may have missed a few.
+I haven’t been able to test everything even if I've spent hours/days/weeks on testing, so please report any issues you find. 
+I’ll do my best to fix them as soon as I can. 
+Please note that this application is developed during my spare time.
+
+## Added
+- BareProx main
+  - New GUI with dark and light themes
+  - New Setup wizard for first time users
+  - Role-based access control
+  - Account Security settings
+  - Two-factor authentication support
+  - Audit logging
+  - Support for the Proxmox datacenter API token policy (expiry, max lifetime, privilege separation)
+- Backup / Restore
+  - Support for Backup / Restore of VMs migrated with "keep existing VMDKs" (flexvols)
+  - Support for Restore of VMs migrated with "keep existing VMDKs" to RAW (flexvols)
+  - Proxmox VE 9.3: guest identity (UID) is preserved on restore. Replacing a VM keeps its UID, and superseded original disks are removed after a successful replacement restore
+- Migration
+  - Proxmox tags for migrated VMs (follows the destination cluster's tag policy)
+  - Support for converting VMDK:s to QCOW2 and RAW during migration
+  - Templates
+  - Reports with scheduled email delivery or on demand
+  - Basic revert for failed migrations
+  - Support for multiple migration datastores
+  - A vm can now be removed from queue when migrated or failed with the option to delete the safety snapshot for that vm
+  - Download and upload of offline migration packages for Red Hat Enterprise Linux 8 - 10
+  - Proxmox VE 9.3: migrated VMs get a native guest identity (UID), and the VMID range and "Unique"/"Enforce" settings for Next Free Guest ID are honored
+  - Supported Operating Systems for automated migration:
+	- Windows Server 2012 R2
+	- Windows Server 2016
+	- Windows Server 2019
+	- Windows Server 2022
+	- Windows Server 2025
+	- Ubuntu 22 - 26
+	- Debian 12 - 13
+	- Alma Linux 9 - 10
+	- CentOS Stream 9 - 10
+	- Rocky Linux 8 - 10
+	- Red Hat Enterprise Linux 8 - 10
+
+### Changed
+- Restore now uses file cloning on FlexVol-backed datastores
+- Improved migration queue handling
+- Improved Proxmox monitoring
+- Improved email alerts
+- Improved logging and error handling
+- Improved handling of dummy devices during manual migration
+  - If the vm has two or more disks Bareprox does not need to create a dummy disk to be able to migrate the vm. It will now use the second disk as the "dummy" disk.
+- Better verification during restore.
+- Restore to a new VM now lets you choose the VMID
+- The help content is even worse than before, but at least something exists.
+
+
+### Fixed
+- Security updates.
+- Log rotation not working correctly
+- And a lot, lot more.
+
+### Important note:
+- TPM devices are an issue when using snapshot as volume chain. BareProx will not take snapshots of those vm:s until Proxmox has fixed the issue.
+  - Please do not use TPM devices
+- VM:s residing on multiple datastores are not supported. Not for migration nor backup/restore. Please move the vm:s to a single datastore before using BareProx.
+- Proxmox VE 9.3 with "Unique" and "Enforce" enabled: a VMID that a failed migration or restore has already used cannot be reused. Request a new VMID before retrying.
+
 ## [1.0.2610.21] - 2026-10-21
 
 ## Added
@@ -284,7 +353,7 @@ and this project ~adheres to [Semantic Versioning](https://semver.org/).
 
 - paused VM not resumed by BareProx, Fixed by lchanouha (Sorry for the late merge)
 
-## [1.0.2509.2513] � 2025-09-25
+## [1.0.2509.2513] – 2025-09-25
 
 ### Fixed
 

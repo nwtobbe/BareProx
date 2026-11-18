@@ -1,246 +1,288 @@
-﻿@using Microsoft.AspNetCore.Identity
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@using BareProx.Services.Security
+@using Microsoft.AspNetCore.Identity
+@using System.Security.Claims
 @using Microsoft.EntityFrameworkCore
+@using Microsoft.Extensions.Caching.Memory
+@using Microsoft.Extensions.Logging
 @inject SignInManager<IdentityUser> SignInManager
+@inject UserManager<IdentityUser> ThemeUserManager
+@inject RoleManager<IdentityRole> RbacRoleManager
 @inject BareProx.Services.Features.IFeatureService Features
-@inject BareProx.Data.ApplicationDbContext MigrationReportDb
+@inject BareProx.Services.Migration.MigrationStoreDbContext MigrationReportStore
+@inject BareProx.Services.Migration.MigrationStoreRoutingState MigrationRoutingState
+@inject Microsoft.Extensions.Caching.Memory.IMemoryCache LayoutCache
+@inject Microsoft.Extensions.Logging.ILoggerFactory LayoutLoggerFactory
 
 
-@if (TempData["ErrorMessage"] is string errMsg)
-{
-    <div class="alert alert-danger">
-        <strong>Connection error:</strong> @errMsg
-    </div>
-}
 @{
-    // In DEBUG builds, show the menu when the user is NOT signed in.
-    // In RELEASE builds, show the menu only when the user IS signed in.
-#if DEBUG
-    bool showMenus = !SignInManager.IsSignedIn(User);
-
-#else
-    bool showMenus = SignInManager.IsSignedIn(User);
-    
-#endif
-    var showMigration = await Features.IsEnabledAsync("ExperimentalExtra");
-    var showMigrationReports = showMigration && await MigrationReportDb.MigrationQueueLogs.AsNoTracking().AnyAsync();
+    // Both DEBUG and Release require a real signed-in Identity user.
+    var signedIn = SignInManager.IsSignedIn(User);
+    var enrollmentPending = TwoFactorEnrollment.IsPending(Context);
+    var showMenus = signedIn && !enrollmentPending;
+    var themePreference = "system";
+    var appearanceGuestPreview = false;
+    var canAccessSettings = false;
+    var grantedPermissions = new HashSet<string>(StringComparer.Ordinal);
+    if (signedIn)
+    {
+        var identity = await ThemeUserManager.GetUserAsync(User);
+        if (identity != null &&
+            (!identity.LockoutEnd.HasValue || identity.LockoutEnd <= DateTimeOffset.UtcNow))
+        {
+            // Navigation-only cache; action authorization remains uncached.
+            // Keep enrollment state separate from the fully signed-in menu.
+            var menu = await LayoutCache.GetOrCreateAsync(
+                "BareProx.Layout.Menu." + identity.Id + (showMenus ? ".ready" : ".enrollment"),
+                async entry =>
+                {
+                    entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(15);
+                    var claims = await ThemeUserManager.GetClaimsAsync(identity);
+                    var savedTheme = claims.FirstOrDefault(c => c.Type == "BareProx.Appearance.Theme")?.Value;
+                    var roleNames = showMenus ? await ThemeUserManager.GetRolesAsync(identity) : new List<string>();
+                    var effective = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var roleName in roleNames)
+                    {
+                        var role = await RbacRoleManager.FindByNameAsync(roleName);
+                        if (role == null) continue;
+                        var roleClaims = await RbacRoleManager.GetClaimsAsync(role);
+                        effective.UnionWith(BareProxRoles.EffectivePermissions(
+                            roleName, BareProxRoles.PermissionClaims(roleClaims)));
+                    }
+                    return (Theme: savedTheme, Settings: BareProxRoles.CanAccessSettings(roleNames), Permissions: effective);
+                });
+            if (menu.Theme is "dark" or "light" or "system") themePreference = menu.Theme;
+            if (showMenus)
+            {
+                canAccessSettings = menu.Settings;
+                grantedPermissions.UnionWith(menu.Permissions);
+            }
+        }
+    }
+    bool Can(string permission) => grantedPermissions.Contains(permission);
+    var migrationEnabled = (Can(BareProxPermissions.MigrationView) || Can(BareProxPermissions.MigrationSettingsView) ||
+        Can(BareProxPermissions.ReportsView)) && await Features.IsEnabledAsync("ExperimentalExtra");
+    var showMigration = migrationEnabled && Can(BareProxPermissions.MigrationView);
+    var showMigrationSettings = migrationEnabled && Can(BareProxPermissions.MigrationSettingsView);
+    var showCleanup = canAccessSettings && Can(BareProxPermissions.BackupView) &&
+        (Can(BareProxPermissions.BackupRestore) || Can(BareProxPermissions.MigrationRecover));
+    var showSettings = showMigrationSettings || showCleanup || (canAccessSettings &&
+        (Can(BareProxPermissions.InfrastructureView) || Can(BareProxPermissions.SettingsView) ||
+         Can(BareProxPermissions.UsersView)));
+    var currentController = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+    var currentAction = ViewContext.RouteData.Values["action"]?.ToString() ?? "";
+    bool NavMatches(string controller, string? action = null) =>
+        string.Equals(currentController, controller, StringComparison.OrdinalIgnoreCase) &&
+        (action is null || string.Equals(currentAction, action, StringComparison.OrdinalIgnoreCase));
+    string NavActive(string controller, string? action = null) => NavMatches(controller, action) ? " active" : "";
+    string? NavCurrent(string controller, string? action = null) => NavMatches(controller, action) ? "page" : null;
+    var migrationSettingsActive = NavMatches("Migration", "Settings") || NavMatches("Migration", "LinuxPackages");
+    var settingsActive = (currentController is "Settings" or "SystemLogs" or "Users" or "Cleanup") || migrationSettingsActive;
+    // Reports are migration-owned. Never query retired legacy MainDB tables.
+    // If migration storage failed cutover, keep shared backup/restore pages usable.
+    var showMigrationReports = false;
+    if (migrationEnabled && Can(BareProxPermissions.ReportsView) && !MigrationRoutingState.IsUnavailable)
+    {
+        showMigrationReports = await LayoutCache.GetOrCreateAsync("BareProx.Layout.HasMigrationReports", async entry =>
+        {
+            entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(15);
+            try
+            {
+                return await MigrationReportStore.Db.Set<BareProx.Models.MigrationQueueLog>()
+                    .AsNoTracking().AnyAsync();
+            }
+            catch (Exception ex)
+            {
+                LayoutLoggerFactory.CreateLogger("BareProx.Layout").LogWarning(ex,
+                    "Unable to load migration report navigation availability");
+                return false;
+            }
+        });
+    }
 }
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-bareprox-theme="dark" data-bareprox-preference="@themePreference" data-bareprox-rendered-at="@DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()" data-bareprox-user-id="@(signedIn ? ThemeUserManager.GetUserId(User) : null)" data-bareprox-remember-preference="@(showMenus ? "true" : "false")" data-bareprox-guest-preview="@(appearanceGuestPreview ? "true" : "false")">
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>@ViewData["Title"] - BareProx</title>
     <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/graphical-app-prototype.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/BareProx.styles.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/bareprox-themes.css" asp-append-version="true" />
+    <script src="~/js/bareprox-theme.js" asp-append-version="true"></script>
 </head>
-<body>
-    <header>
-        <nav class="navbar navbar-expand-lg navbar-light bg-white border-bottom box-shadow mb-3">
+<body class="app-shell">
+    <a class="app-skip-link" href="#main">Skip to main content</a>
+    <header inert="@enrollmentPending">
+        <nav class="navbar navbar-expand-lg navbar-dark bg-dark border-bottom app-topbar">
             <div class="container-fluid">
                 <a class="navbar-brand d-flex align-items-center" asp-area="" asp-controller="Home" asp-action="Index">
-                    <img src="~/Pics/BareProx.svg" alt="BareProx Logo" style="height: 32px;" class="me-2" />
+                    <span class="me-2 app-brand-logo">
+                        <img src="~/Pics/BareProx-light.svg" alt="BareProx Logo" class="app-brand-logo-dark" />
+                        <img src="~/Pics/BareProx.svg" alt="" aria-hidden="true" class="app-brand-logo-light" />
+                    </span>
                     <span>BareProx</span>
                 </a>
-                <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav"
-                aria-controls="navbarNav" aria-expanded="false" aria-label="Toggle navigation">
-                    <span class="navbar-toggler-icon"></span>
-                </button>
-
-                <div class="collapse navbar-collapse" id="navbarNav">
-                    @* only show the main menus when logged in *@
-                    @if (showMenus)
-                    {
-                        <ul class="navbar-nav me-auto mb-2 mb-lg-0">
-
-                            <li class="nav-item">
-                                <a class="nav-link text-dark" asp-area="" asp-controller="Home" asp-action="Index">Home</a>
-                            </li>
-
-                            <li class="nav-item">
-                                <a class="nav-link text-dark" asp-area="" asp-controller="Jobs" asp-action="Index">Jobs</a>
-                            </li>
-
-                            <li class="nav-item">
-                                <a class="nav-link text-dark" asp-area="" asp-controller="Proxmox" asp-action="ListVMs">
-                                    Proxmox
-                                </a>
-                            </li>
-
-                            <li class="nav-item">
-                                <a class="nav-link text-dark" asp-area="" asp-controller="Backup" asp-action="Backup">
-                                    Backup
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link text-dark" asp-area="" asp-controller="Restore" asp-action="Index">
-                                    Restore
-                                </a>
-                            </li>
-                            <!-- Netapp dropdown -->
-                            <li class="nav-item dropdown">
-                                <a class="nav-link dropdown-toggle text-dark"
-                                href="#"
-                                id="netappDropdown"
-                                role="button"
-                                data-bs-toggle="dropdown"
-                                aria-expanded="false">
-                                    Netapp
-                                </a>
-                                <ul class="dropdown-menu" aria-labelledby="netappDropdown">
-                                    <li>
-                                        <a class="dropdown-item"
-                                        asp-area=""
-                                        asp-controller="Wafl"
-                                        asp-action="Snapshots">
-                                            Snapshots
-                                        </a>
-                                    </li>
-                                    <li>
-                                        <a class="dropdown-item"
-                                        asp-area=""
-                                        asp-controller="Wafl"
-                                        asp-action="SnapMirrorGraph">
-                                            Snapmirror
-                                        </a>
-                                    </li>
-                                </ul>
-                            </li>
-
-                            <!-- Settings Dropdown -->
-                            <li class="nav-item dropdown">
-                                <a class="nav-link dropdown-toggle text-dark" href="#" id="settingsDropdown" role="button"
-                                data-bs-toggle="dropdown" aria-expanded="false">
-                                    Settings
-                                </a>
-                                <ul class="dropdown-menu" aria-labelledby="settingsDropdown">
-                                    <li>
-                                        <a class="dropdown-item"
-                                        asp-controller="Settings"
-                                        asp-action="Config">
-                                            System
-                                        </a>
-                                    </li>
-                                    <li>
-                                        <a class="dropdown-item"
-                                        asp-controller="Users"
-                                        asp-action="Index">
-                                            Users
-                                        </a>
-                                    </li>
-                                    <li>
-                                        <a class="dropdown-item"
-                                        asp-controller="Settings"
-                                        asp-action="NetappHub">
-                                            Netapp
-                                        </a>
-                                    </li>
-                                    <li>
-                                        <a class="dropdown-item"
-                                        asp-controller="Settings"
-                                        asp-action="ProxmoxHub">
-                                            Proxmox
-                                        </a>
-                                    </li>
-                                        @if (showMigration)
-                                        {
-                                            <li><hr class="dropdown-divider" /></li>
-                                            <li class="dropend">
-                                            <a class="dropdown-item dropdown-toggle text-dark" href="#" data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">
-                                                    Migration
-                                                </a>
-                                                <ul class="dropdown-menu">
-                                                    <li>
-                                                        <a class="dropdown-item"
-                                                           asp-controller="Migration"
-                                                           asp-action="Migrate"
-                                                           title="Migrate your VMs to the next level - It's time to move on, Bro.">
-                                                            Break Free
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a class="dropdown-item"
-                                                           asp-controller="Migration"
-                                                           asp-action="Settings">
-                                                            Settings
-                                                        </a>
-                                                    </li>
-
-                                                    @if (showMigrationReports)
-                                                    {
-                                                        <li>
-                                                            <a class="dropdown-item" asp-controller="MigrationReports" asp-action="Index">Reports</a>
-                                                        </li>
-                                                    }
-
-                                                    <li>
-                                                        <a class="dropdown-item"
-                                                           asp-controller="Migration"
-                                                           asp-action="Help">
-                                                            Help
-                                                        </a>
-                                                    </li>
-                                                </ul>
-                                            </li>
-                                        }
-                                    <li>
-                                        <a class="dropdown-item"
-                                           asp-controller="Cleanup"
-                                           asp-action="Index">
-                                            Cleanup
-                                        </a>
-                                    </li>
-                                </ul>
-                            </li>
+                @if (showMenus)
+                {
+                    <button class="navbar-toggler d-lg-none" type="button" data-bs-toggle="collapse" data-bs-target="#appSidebar"
+                            aria-controls="appSidebar" aria-expanded="false" aria-label="Toggle application navigation">
+                        <span class="navbar-toggler-icon"></span>
+                    </button>
+                }
+                @if (!enrollmentPending)
+                {
+                    <div class="app-utilities ms-auto">
+                        <ul class="navbar-nav">
+                            <li class="nav-item"><a class="nav-link" asp-area="" asp-controller="Home" asp-action="About">About</a></li>
+                            <li class="nav-item"><a class="nav-link" asp-area="" asp-controller="Home" asp-action="Help">Help</a></li>
                         </ul>
-                    }
-                    <!-- Login partial -->
-                    <ul class="navbar-nav ms-auto mb-2 mb-lg-0">
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-controller="Home" asp-action="About">About</a>
-                        </li>
-                        <li class="nav-item">
-                            <a class="nav-link text-dark" asp-controller="Home" asp-action="Help">Help</a>
-                        </li>
-
-                        <partial name="_LoginPartial" />
-                    </ul>
-                </div>
+                        <partial name="_LoginPartial" model="@(Can(BareProxPermissions.DashboardView) ? themePreference : string.Empty)" />
+                    </div>
+                }
             </div>
         </nav>
     </header>
 
-    <div class="container">
-        <main role="main" class="pb-3">
-            @RenderBody()
-        </main>
+    <div class="app-frame">
+        @if (showMenus)
+        {
+            <aside class="app-sidebar collapse" id="appSidebar" aria-label="Primary application navigation">
+                <div class="app-sidebar-label">Workspace</div>
+                @if (Can(BareProxPermissions.DashboardView))
+                {
+                    <a class="app-side-link@(NavActive("Home", "Index"))" aria-current="@(NavCurrent("Home", "Index"))" asp-area="" asp-controller="Home" asp-action="Index"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x='3' y='3' width='18' height='18' rx='2'/><path d='M3 10h18M10 10v11'/></svg></span> Overview</a>
+                }
+                @if (Can(BareProxPermissions.BackupView))
+                {
+                    <a class="app-side-link@(NavActive("Jobs"))" aria-current="@(NavCurrent("Jobs"))" asp-area="" asp-controller="Jobs" asp-action="Index"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x='4' y='3' width='16' height='18' rx='2'/><path d='M8 8h8M8 12h8M8 16h5'/></svg></span> Jobs</a>
+                }
+                @if (Can(BareProxPermissions.InfrastructureView))
+                {
+                    <a class="app-side-link@(NavActive("Proxmox"))" aria-current="@(NavCurrent("Proxmox"))" asp-area="" asp-controller="Proxmox" asp-action="ListVMs"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x='3' y='4' width='18' height='13' rx='2'/><path d='M8 21h8M12 17v4M7 9h10'/></svg></span> Storage</a>
+                }
+                @if (Can(BareProxPermissions.BackupView))
+                {
+                    <a class="app-side-link@(NavActive("Backup"))" aria-current="@(NavCurrent("Backup"))" asp-area="" asp-controller="Backup" asp-action="Backup"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d='M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4'/></svg></span> Backup</a>
+                    <a class="app-side-link@(NavActive("Restore"))" aria-current="@(NavCurrent("Restore"))" asp-area="" asp-controller="Restore" asp-action="Index"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d='M3 7v5h5M4.5 16a9 9 0 1 0 1-10L3 12'/></svg></span> Restore</a>
+                }
+                @if (showMigration || showMigrationReports)
+                {
+                    <div class="app-sidebar-label mt-4">Migration</div>
+                    @if (showMigration)
+                    {
+                        <a class="app-side-link@(NavActive("Migration", "Migrate"))" aria-current="@(NavCurrent("Migration", "Migrate"))" asp-area="" asp-controller="Migration" asp-action="Migrate"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d='M4 7h16m-4-4 4 4-4 4M20 17H4m4-4-4 4 4 4'/></svg></span> Migrate</a>
+                        <a class="app-side-link@(NavActive("MigrationTemplates"))" aria-current="@(NavCurrent("MigrationTemplates"))" asp-area="" asp-controller="MigrationTemplates" asp-action="Index"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x='4' y='3' width='16' height='18' rx='2'/><path d='M8 8h8M8 12h8M8 16h4'/></svg></span> Templates</a>
+                    }
+                    @if (showMigrationReports)
+                    {
+                        <a class="app-side-link@(NavActive("MigrationReports"))" aria-current="@(NavCurrent("MigrationReports"))" asp-area="" asp-controller="MigrationReports" asp-action="Index"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d='M4 20V4h16v16H4zM8 16v-4m4 4V8m4 8v-6'/></svg></span> Reports</a>
+                    }
+                }
+                @if (Can(BareProxPermissions.InfrastructureView) || showSettings)
+                {
+                    @if (Can(BareProxPermissions.InfrastructureView))
+                    {
+                        <div class="app-sidebar-label mt-4">Infrastructure</div>
+                        <a class="app-side-link@(NavActive("Wafl", "Snapshots"))" aria-current="@(NavCurrent("Wafl", "Snapshots"))" asp-area="" asp-controller="Wafl" asp-action="Snapshots"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d='M12 2 3 8v8l9 6 9-6V8zM3 8l9 6 9-6M12 14v8'/></svg></span> NetApp snapshots</a>
+                        <a class="app-side-link@(NavActive("Wafl", "SnapMirrorGraph"))" aria-current="@(NavCurrent("Wafl", "SnapMirrorGraph"))" asp-area="" asp-controller="Wafl" asp-action="SnapMirrorGraph"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x='3' y='3' width='7' height='7' rx='1'/><rect x='14' y='14' width='7' height='7' rx='1'/><path d='M10 6h6v5m-3-3 3 3 3-3M14 18H8v-5m3 3-3-3-3 3'/></svg></span> NetApp SnapMirror</a>
+                    }
+                    @if (showSettings)
+                    {
+                        <details class="app-settings-nav @(!Can(BareProxPermissions.InfrastructureView) ? "mt-4" : null)" open="@(settingsActive ? "open" : null)">
+                            <summary class="app-side-link@(settingsActive ? " active" : "")"><span class="app-side-icon" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d='M4 7h16M4 17h16'/><circle cx='9' cy='7' r='2'/><circle cx='16' cy='17' r='2'/></svg></span> Settings <span class="app-settings-chevron" aria-hidden="true">⌄</span></summary>
+                            <nav class="app-settings-links" aria-label="Settings navigation">
+                                @if (Can(BareProxPermissions.SettingsView))
+                                {
+                                    <a class="app-side-link@(currentController is "Users" or "SystemLogs" ? " active" : NavActive("Settings", "Config"))" aria-current="@((currentController is "Users" or "SystemLogs" || NavMatches("Settings", "Config") ? "page" : null))" asp-area="" asp-controller="Settings" asp-action="Config">System</a>
+                                }
+                                else if (Can(BareProxPermissions.UsersView))
+                                {
+                                    <a class="app-side-link@(NavActive("Users", "Index"))" aria-current="@(NavCurrent("Users", "Index"))" asp-area="" asp-controller="Users" asp-action="Index">Users</a>
+                                    <a class="app-side-link@(NavActive("Users", "Roles"))" aria-current="@(NavCurrent("Users", "Roles"))" asp-area="" asp-controller="Users" asp-action="Roles">Roles</a>
+                                }
+                                @if (canAccessSettings && Can(BareProxPermissions.InfrastructureView))
+                                {
+                                    <a class="app-side-link@(NavActive("Settings", "ProxmoxHub"))" aria-current="@(NavCurrent("Settings", "ProxmoxHub"))" asp-area="" asp-controller="Settings" asp-action="ProxmoxHub">Proxmox</a>
+                                    <a class="app-side-link@(NavActive("Settings", "NetappHub"))" aria-current="@(NavCurrent("Settings", "NetappHub"))" asp-area="" asp-controller="Settings" asp-action="NetappHub">NetApp</a>
+                                }
+                                @if (showMigrationSettings)
+                                {
+                                    <a class="app-side-link@(migrationSettingsActive ? " active" : "")" aria-current="@((migrationSettingsActive ? "page" : null))" asp-area="" asp-controller="Migration" asp-action="Settings">Migration</a>
+                                }
+                                @if (showCleanup)
+                                {
+                                    <a class="app-side-link@(NavActive("Cleanup"))" aria-current="@(NavCurrent("Cleanup"))" asp-area="" asp-controller="Cleanup" asp-action="Index" data-cleanup-navigation>Cleanup</a>
+                                }
+                            </nav>
+                        </details>
+                    }
+                }
+                <div class="app-side-foot">BareProx · Infrastructure management</div>
+            </aside>
+        }
+        <div class="app-workspace">
+            <main id="main" role="main" class="pb-3" tabindex="-1">
+                @if (TempData["SuccessMessage"] is string successMsg)
+                {
+                    <div class="alert alert-success alert-dismissible fade show" role="status">
+                        @successMsg
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss success message"></button>
+                    </div>
+                }
+                @if (TempData["ErrorMessage"] is string errMsg)
+                {
+                    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                        <strong>Connection error:</strong> @errMsg
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Dismiss error message"></button>
+                    </div>
+                }
+                @RenderBody()
+            </main>
+        </div>
     </div>
 
-    <footer class="border-top footer text-muted">
+    <footer class="border-top footer text-muted" inert="@enrollmentPending">
         <div class="container">
-            &copy; 2025 - BareProx - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
+            &copy; 2025–2026 - BareProx - <a asp-area="" asp-controller="Home" asp-action="Privacy">Privacy</a>
         </div>
     </footer>
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
-    <script>
-        document.addEventListener('DOMContentLoaded', function () {
-          document.querySelectorAll('#navbarNav .dropdown-menu .dropend').forEach(function (el) {
-            el.addEventListener('mouseenter', function () {
-              const toggle = el.querySelector('[data-bs-toggle="dropdown"]');
-              const dd = bootstrap.Dropdown.getOrCreateInstance(toggle);
-              dd.show();
-            });
-            el.addEventListener('mouseleave', function () {
-              const toggle = el.querySelector('[data-bs-toggle="dropdown"]');
-              const dd = bootstrap.Dropdown.getOrCreateInstance(toggle);
-              dd.hide();
-            });
-          });
-        });
-    </script>
+    @if (signedIn && BareProx.Services.Security.GuiSessionActivity.CurrentSession(Context) is { } guiSession)
+    {
+        <form id="gui-session-activity" hidden method="post"
+              asp-area="Identity" asp-page="/Account/SessionActivity" asp-antiforgery="true"
+              data-session="@guiSession"
+              data-login-url="@Url.Page("/Account/Login", new { area = "Identity", reason = "idle", returnUrl = Context.Request.PathBase.Add(Context.Request.Path).ToString() + Context.Request.QueryString.ToString() })">
+        </form>
+        <script src="~/js/gui-session-activity.js" asp-append-version="true"></script>
+    }
     @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

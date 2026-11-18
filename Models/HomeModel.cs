@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,21 +18,19 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
+namespace BareProx.Models;
 
-using Microsoft.AspNetCore.Mvc;
+public sealed record HomeDashboard(
+    IReadOnlyList<DashboardCluster> Clusters, IReadOnlyList<DashboardJob> RecentJobs,
+    DashboardMigration? Migration);
 
-namespace BareProx.Models
-{
-    public class JobStatusViewModel
-    {
-        public DateTime Time { get; set; }
-        public string Name { get; set; }
-        public string Status { get; set; } // e.g., "Success", "Warning", "Failed"
-    }
+public sealed record DashboardCluster(string Name, InventoryClusterStatus? Status,
+    IReadOnlyList<DashboardNode> Nodes);
 
-    public class StatusPageViewModel
-    {
-        public List<JobStatusViewModel> RecentJobs { get; set; }
-        // Add cluster and NetApp lists here as you build out the page
-    }
-}
+public sealed record DashboardNode(string Name, InventoryHostStatus? Status);
+
+public sealed record DashboardJob(DateTime StartedAt, string? Type, string? RelatedVm,
+    string? Status, string? ErrorMessage);
+
+public sealed record DashboardMigration(bool Available, int Waiting, int InProgress, int Paused,
+    int Completed, int Failed, int Canceled);

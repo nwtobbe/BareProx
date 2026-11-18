@@ -1,0 +1,7 @@
+Distro: centos 9
+Vendor signing key fingerprint: 99DB70FAE1D7CE227FB6488205B555B38483C65D
+Signing key source: https://www.centos.org/keys/RPM-GPG-KEY-CentOS-Official-SHA256
+Official repository URLs:
+https://mirror.stream.centos.org/9-stream/BaseOS/x86_64/os/
+https://mirror.stream.centos.org/9-stream/AppStream/x86_64/os/
+WSL download only; review target dependencies and redistribution license.

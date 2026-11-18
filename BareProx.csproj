@@ -1,54 +1,95 @@
-﻿<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<!--
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+-->
+<Project Sdk="Microsoft.NET.Sdk.Web">
 
 	<PropertyGroup>
 		<TargetFramework>net10.0</TargetFramework>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<UserSecretsId>aspnet-BareProx-4ba75b69-fc1e-401f-ae24-35e2c545e71b</UserSecretsId>
+		<!-- VersionInfo.cs is the sole owner of AssemblyVersion / AssemblyFileVersion.
+		     The SDK must not emit a second AssemblyInfo.cs. -->
 		<GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+		<!-- Default recursive globbing can pick up stale generated .cs files
+		     (including duplicate TargetFrameworkAttribute) from obj or nested
+		     projects. List our actual application source roots explicitly. The
+		     SDK still adds its own generated TargetFrameworkAttribute once. -->
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
 		<Deterministic>false</Deterministic>
+		<!-- Visual Studio must invoke MSBuild for F5 and Release even when no C# files changed. -->
+		<DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
 	</PropertyGroup>
 
 	<ItemGroup>
 		<Content Remove="Views\Restore\Index - Copy.cshtml" />
+		<None Remove=".NOTICE" />
+		<Content Include=".NOTICE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 	</ItemGroup>
+
+	<!-- Debian package filenames may contain an epoch colon (e.g. 1:7.2), which is not a valid Windows path. -->
+	<!-- Omit Linux offline .deb payloads from Windows static-web-assets processing; Linux builds retain them. -->
+	<ItemGroup Condition="'$(OS)' == 'Windows_NT'">
+		<Content Remove="wwwroot\downloads\linux\**\*.deb" />
+	</ItemGroup>
+
+
 
 	<ItemGroup>
 		<PackageReference Include="Hangfire" Version="1.8.25" />
 		<PackageReference Include="jQuery" Version="3.7.1" />
 		<PackageReference Include="jquery.datatables" Version="1.10.15" />
-		<PackageReference Include="Markdig" Version="1.4.1" />
-		<PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.13" />
-		<PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.13" />
-		<PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.13" />
+		<PackageReference Include="Markdig" Version="1.6.0" />
+		<PackageReference Include="Microsoft.AspNetCore.Diagnostics.EntityFrameworkCore" Version="10.0.15" />
+		<PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.15" />
+		<PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="10.0.15" />
 
-		<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
 
-		<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
-		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.13" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.15" />
+		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.15" />
 
-		<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.13">
+		<PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.15">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
 		</PackageReference>
 
-		<PackageReference Include="Microsoft.VisualStudio.Web.CodeGeneration.Design" Version="10.0.2" PrivateAssets="all" />
+		<PackageReference Include="Microsoft.VisualStudio.Web.CodeGeneration.Design" Version="10.0.3" PrivateAssets="all" />
 
 		<PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
 
-		<PackageReference Include="NuGet.Protocol" Version="7.9.0" />
-		<PackageReference Include="Polly" Version="8.8.0" />
-		<PackageReference Include="RestSharp" Version="114.0.0" />
-		<PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
+		<PackageReference Include="NuGet.Protocol" Version="8.0.0" />
+		<PackageReference Include="Polly" Version="8.9.1" />
+		<PackageReference Include="QRCoder" Version="1.9.0" />
+		<PackageReference Include="RestSharp" Version="114.1.0" />
+		<PackageReference Include="Serilog.AspNetCore" Version="11.0.0" />
 		<PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-		<PackageReference Include="Serilog.Sinks.File.Archive" Version="1.1.0" />
+		<PackageReference Include="Serilog.Sinks.File.Archive" Version="1.2.0" />
 		<PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
-		<PackageReference Include="SSH.NET" Version="2026.0.0" />
-		<PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
-		<PackageReference Include="TimeZoneConverter" Version="8.0.0" />
+		<PackageReference Include="SSH.NET" Version="2026.0.1" />
+		<PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+		<PackageReference Include="TimeZoneConverter" Version="8.0.1" />
 	</ItemGroup>
 
 	<ItemGroup>
@@ -72,21 +113,25 @@
 		<PublishTrimmed>false</PublishTrimmed>
 	</PropertyGroup>
 
-	<Target Name="GenerateVersionInfo" BeforeTargets="BeforeBuild" Condition="'$(OS)' == 'Windows_NT'">
-		<Exec Command="powershell -ExecutionPolicy Bypass -File Tools\GenerateVersionInfo.ps1" />
+	<!-- Run before the first compile/build preparation, not inside a stale BeforeBuild hook. -->
+	<Target Name="GenerateVersionInfo" BeforeTargets="PrepareForBuild" Condition="'$(OS)' == 'Windows_NT' and '$(DesignTimeBuild)' != 'true'">
+		<Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\Tools\GenerateVersionInfo.ps1&quot; -ProjectDirectory &quot;$(MSBuildProjectDirectory)&quot;" />
 	</Target>
 	
+	<!-- The native app compiles only these source roots. In particular, do NOT
+	     compile obj/**, bin/**, or the nested MigrationDbTransferTool project.
+	     If a new top-level C# source directory is introduced, add it here. -->
 	<ItemGroup>
-		<Compile Remove="BareProx.GuestPrep/**/*.cs" />
-		<EmbeddedResource Remove="BareProx.GuestPrep/**" />
-		<None Remove="BareProx.GuestPrep/**" />
+		<Compile Include="Program.cs" />
+		<Compile Include="Areas/**/*.cs" />
+		<Compile Include="Controllers/**/*.cs" />
+		<Compile Include="Data/**/*.cs" />
+		<Compile Include="Generated/**/*.cs" />
+		<Compile Include="Models/**/*.cs" />
+		<Compile Include="Properties/**/*.cs" />
+		<Compile Include="Repositories/**/*.cs" />
+		<Compile Include="Services/**/*.cs" />
+		<Compile Include="Shared/**/*.cs" />
 	</ItemGroup>
-
-	<!-- Automatically publish GuestPrep in Release when debugging BareProx -->
-	<PropertyGroup Condition="'$(Configuration)' == 'Debug'">
-		<!-- Make Visual Studio evaluate the build on F5, even if BareProx itself is unchanged -->
-		<DisableFastUpToDateCheck>true</DisableFastUpToDateCheck>
-	</PropertyGroup>
-
 
 </Project>

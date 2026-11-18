@@ -1,5 +1,25 @@
 /*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
  * Copyright (C) 2025-2026 Tobias Modig
  * SPDX-License-Identifier: AGPL-3.0-only
  */
@@ -8,6 +28,7 @@ using System.Text;
 using BareProx.Data;
 using BareProx.Models;
 using BareProx.Services.Migration;
+using BareProx.Services.Migration.Planning;
 using BareProx.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -21,15 +42,19 @@ public sealed class MigrationReportSummary
     public string Name { get; set; } = "";
     public int? VmId { get; set; }
     public string? Status { get; set; }
+    public int? OutputDiskModeAtQueue { get; set; }
+    public string DiskModeLabel => MigrationFormatPolicy.QueuedDisplayName(OutputDiskModeAtQueue);
     public DateTime FirstUtc { get; set; }
     public DateTime LastUtc { get; set; }
     public int Entries { get; set; }
     public int Errors { get; set; }
     public int Warnings { get; set; }
     public int Steps { get; set; }
-    /// <summary>Per-VM processing time; queued and between-phase wait is excluded.</summary>
+    /// <summary>Elapsed time from the VM's first execution slot to completion, including inter-stage waits.</summary>
     public TimeSpan RecordedDuration { get; set; }
     public DateTime ExecutionStartUtc { get; set; }
+    public DateTime ExecutionEndUtc { get; set; }
+    public DateTime? MigrationDateUtc { get; set; }
     public string RecordedDurationText
     {
         get
@@ -41,7 +66,11 @@ public sealed class MigrationReportSummary
             return $"{(int)duration.TotalSeconds}s";
         }
     }
-    public bool Archived => string.IsNullOrEmpty(Status);
+    // Native 'Archived' preserves the queue record and its recovery evidence.
+    // Old history-only reports can instead have no surviving queue record.
+    public bool QueueRecordUnavailable => string.IsNullOrEmpty(Status);
+    public bool Archived => QueueRecordUnavailable ||
+        string.Equals(Status, "Archived", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed class MigrationReportsIndexViewModel
@@ -72,19 +101,22 @@ public sealed class MigrationReportDetailViewModel
 /// <summary>
 /// Read-only migration history. Logs deliberately outlive deleted queue items.
 /// </summary>
-// Program.cs disables the fallback authorization policy in DEBUG.
-// Match that behavior here: allow local debug testing, require login in Release.
-#if !DEBUG
+// Authentication and RBAC apply identically in DEBUG and Release.
 [Authorize]
-#endif
 [Route("Migration/Reports")]
 public sealed class MigrationReportsController : Controller
 {
     private readonly ApplicationDbContext _db;
+    private readonly MigrationStoreDbContext _migrationStore;
     private readonly IAppTimeZoneService _timeZone;
-    public MigrationReportsController(ApplicationDbContext db, IAppTimeZoneService timeZone)
+    private DbContext MigrationDb => _migrationStore.Db;
+
+    public MigrationReportsController(
+        ApplicationDbContext db, MigrationStoreDbContext migrationStore,
+        IAppTimeZoneService timeZone)
     {
         _db = db;
+        _migrationStore = migrationStore;
         _timeZone = timeZone;
     }
 
@@ -94,7 +126,7 @@ public sealed class MigrationReportsController : Controller
     {
         page = Math.Clamp(page, 1, 1000000);
         const int pageSize = 50;
-        var groups = _db.MigrationQueueLogs.AsNoTracking()
+        var groups = MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
             .GroupBy(x => x.ItemId)
             .Select(g => new MigrationReportSummary
             {
@@ -107,7 +139,7 @@ public sealed class MigrationReportsController : Controller
                 Steps = g.Select(x => x.Step).Distinct().Count()
             });
         var totalReports = await groups.CountAsync(ct);
-        var totals = await _db.MigrationQueueLogs.AsNoTracking()
+        var totals = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
             .GroupBy(x => 1)
             .Select(g => new { Count = g.Count() })
             .FirstOrDefaultAsync(ct);
@@ -116,8 +148,8 @@ public sealed class MigrationReportsController : Controller
         var rows = await groups.OrderByDescending(x => x.LastUtc).ThenByDescending(x => x.ItemId)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         var ids = rows.Select(x => x.ItemId).ToList();
-        var queue = await _db.MigrationQueueItems.AsNoTracking().Where(x => ids.Contains(x.Id))
-            .Select(x => new { x.Id, x.Name, x.VmId, x.Status }).ToListAsync(ct);
+        var queue = await MigrationDb.Set<MigrationQueueItem>().AsNoTracking().Where(x => ids.Contains(x.Id))
+            .Select(x => new { x.Id, x.Name, x.VmId, x.Status, x.OutputDiskModeAtQueue }).ToListAsync(ct);
         var byId = queue.ToDictionary(x => x.Id);
         foreach (var row in rows)
             if (byId.TryGetValue(row.ItemId, out var item))
@@ -125,19 +157,23 @@ public sealed class MigrationReportsController : Controller
                 row.Name = item.Name ?? "";
                 row.VmId = item.VmId;
                 row.Status = item.Status;
+                row.OutputDiskModeAtQueue = item.OutputDiskModeAtQueue;
             }
-        var reportLogs = await _db.MigrationQueueLogs.AsNoTracking()
+        var reportLogs = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
             .Where(x => ids.Contains(x.ItemId)).OrderBy(x => x.Utc).ThenBy(x => x.Id).ToListAsync(ct);
-        var elapsedById = reportLogs.GroupBy(x => x.ItemId).ToDictionary(
-            g => g.Key, g => MigrationExecutionTime.Measure(g));
+        var logsById = reportLogs.GroupBy(x => x.ItemId).ToDictionary(
+            g => g.Key, g => g.ToArray());
         foreach (var row in rows)
-            if (elapsedById.TryGetValue(row.ItemId, out var measurement))
+            if (logsById.TryGetValue(row.ItemId, out var history))
             {
+                var measurement = MigrationExecutionTime.Measure(history);
                 row.RecordedDuration = measurement.Duration;
                 row.ExecutionStartUtc = measurement.StartUtc;
+                row.ExecutionEndUtc = measurement.EndUtc;
+                row.MigrationDateUtc = MigrationExecutionTime.TerminalDateUtc(history, row.Status);
             }
-        // Archived queue entries have no matching row, but their persisted log name remains.
-        var logNames = await _db.MigrationQueueLogs.AsNoTracking()
+        // History-only entries may lack a queue row. Archived native rows retain their row.
+        var logNames = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
             .Where(x => ids.Contains(x.ItemId) && x.ServerName != null && x.ServerName != "")
             .GroupBy(x => x.ItemId)
             .Select(g => new { ItemId = g.Key, Name = g.Max(x => x.ServerName) })
@@ -161,7 +197,7 @@ public sealed class MigrationReportsController : Controller
     {
         page = Math.Clamp(page, 1, 1000000);
         const int pageSize = 100;
-        var report = await _db.MigrationQueueLogs.AsNoTracking().Where(x => x.ItemId == id)
+        var report = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking().Where(x => x.ItemId == id)
             .GroupBy(x => x.ItemId).Select(g => new MigrationReportSummary
             {
                 ItemId = g.Key, FirstUtc = g.Min(x => x.Utc), LastUtc = g.Max(x => x.Utc),
@@ -170,23 +206,26 @@ public sealed class MigrationReportsController : Controller
                 Steps = g.Select(x => x.Step).Distinct().Count()
             }).FirstOrDefaultAsync(ct);
         if (report == null) return NotFound();
-        var allReportLogs = await _db.MigrationQueueLogs.AsNoTracking()
+        var allReportLogs = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
             .Where(x => x.ItemId == id).OrderBy(x => x.Utc).ThenBy(x => x.Id).ToListAsync(ct);
         var timing = MigrationExecutionTime.Measure(allReportLogs);
         report.RecordedDuration = timing.Duration;
         report.ExecutionStartUtc = timing.StartUtc;
-        var item = await _db.MigrationQueueItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
+        report.ExecutionEndUtc = timing.EndUtc;
+        var item = await MigrationDb.Set<MigrationQueueItem>().AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
         if (item != null)
         {
             report.Name = item.Name ?? "";
             report.VmId = item.VmId;
             report.Status = item.Status;
+            report.OutputDiskModeAtQueue = item.OutputDiskModeAtQueue;
         }
-        var loggedName = await _db.MigrationQueueLogs.AsNoTracking()
+        var loggedName = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
             .Where(x => x.ItemId == id && x.ServerName != null && x.ServerName != "")
             .OrderByDescending(x => x.Id).Select(x => x.ServerName).FirstOrDefaultAsync(ct);
         if (!string.IsNullOrWhiteSpace(loggedName)) report.Name = loggedName;
-        var logs = await _db.MigrationQueueLogs.AsNoTracking().Where(x => x.ItemId == id)
+        report.MigrationDateUtc = MigrationExecutionTime.TerminalDateUtc(allReportLogs, report.Status);
+        var logs = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking().Where(x => x.ItemId == id)
             .OrderBy(x => x.Utc).ThenBy(x => x.Id)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
         return View(new MigrationReportDetailViewModel
@@ -198,7 +237,7 @@ public sealed class MigrationReportsController : Controller
     [HttpGet("{id:int}/Csv")]
     public async Task<IActionResult> Csv(int id, CancellationToken ct = default)
     {
-        if (!await _db.MigrationQueueLogs.AsNoTracking().AnyAsync(x => x.ItemId == id, ct)) return NotFound();
+        if (!await MigrationDb.Set<MigrationQueueLog>().AsNoTracking().AnyAsync(x => x.ItemId == id, ct)) return NotFound();
         var sb = new StringBuilder("Utc,ServerName,Step,Level,Message,DataJson\r\n");
         static string Cell(string? v)
         {
@@ -212,7 +251,7 @@ public sealed class MigrationReportsController : Controller
         var lastId = 0;
         while (true)
         {
-            var rows = await _db.MigrationQueueLogs.AsNoTracking()
+            var rows = await MigrationDb.Set<MigrationQueueLog>().AsNoTracking()
                 .Where(x => x.ItemId == id && x.Id > lastId).OrderBy(x => x.Id).Take(batch).ToListAsync(ct);
             if (rows.Count == 0) break;
             foreach (var x in rows)

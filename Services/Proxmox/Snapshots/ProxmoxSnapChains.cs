@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using System.Text;
 using System.Text.Json;
@@ -54,7 +53,8 @@ namespace BareProx.Services.Proxmox.Snapshots
             string storageName,
             CancellationToken ct = default)
         {
-            if (cluster?.Hosts == null || cluster.Hosts.Count == 0) return false;
+            if (cluster.Hosts == null || cluster.Hosts.Count == 0)
+                throw new ServiceUnavailableException($"No Proxmox hosts available for cluster {cluster.Id}.");
 
             var host =
                 (await _helpers.GetQueryableHostsAsync(cluster, ct)).FirstOrDefault()
@@ -65,25 +65,25 @@ namespace BareProx.Services.Proxmox.Snapshots
 
 
             var url = $"https://{host.HostAddress}:8006/api2/json/storage/{Uri.EscapeDataString(storageName)}";
-            var resp = await _ops.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, ct);
-            if (!resp.IsSuccessStatusCode) return false;
-
+            using var resp = await _ops.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, ct);
             var body = await resp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(body);
-            if (!doc.RootElement.TryGetProperty("data", out var data)) return false;
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException($"Proxmox did not return a definition for storage '{storageName}'.");
 
-            if (data.TryGetProperty("snapshot-as-volume-chain", out var prop))
+            if (!data.TryGetProperty("snapshot-as-volume-chain", out var prop))
+                return false;
+
+            return prop.ValueKind switch
             {
-                return prop.ValueKind switch
-                {
-                    JsonValueKind.True => true,
-                    JsonValueKind.False => false,
-                    JsonValueKind.Number => prop.GetInt32() != 0,
-                    JsonValueKind.String => (prop.GetString() ?? "") is "1" or "true" or "TRUE",
-                    _ => false
-                };
-            }
-            return false;
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                JsonValueKind.Number => prop.GetInt32() != 0,
+                JsonValueKind.String when prop.GetString() == "1" => true,
+                JsonValueKind.String when prop.GetString() == "0" => false,
+                JsonValueKind.String when bool.TryParse(prop.GetString(), out var enabled) => enabled,
+                _ => throw new InvalidDataException($"Invalid snapshot-as-volume-chain setting on '{storageName}'.")
+            };
         }
 
         public async Task<bool> CreateOrUpdateNfsStorageWithChainAsync(

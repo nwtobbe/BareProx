@@ -18,8 +18,8 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using BareProx.Services.Updates;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,6 +27,7 @@ using System.Threading.Tasks;
 namespace BareProx.Controllers
 {
     [Route("api/updates")]
+    [Authorize]
     public class UpdatesController : Controller
     {
         private readonly IUpdateChecker _checker;

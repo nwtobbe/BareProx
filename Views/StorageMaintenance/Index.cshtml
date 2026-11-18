@@ -1,0 +1,98 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Controllers.StorageMaintenanceController.Page
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    ViewData["Title"] = "Saved storage maintenance";
+    var canManageStorage = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.InfrastructureManage)).Succeeded;
+}
+<style>
+    .storage-maintenance .table { --bs-table-color: var(--app-ink); color: var(--app-ink); }
+    .storage-maintenance .table > :not(caption) > * > * { color: var(--app-ink); background: transparent; box-shadow: none; border-color: var(--app-line); padding: .85rem 1rem; vertical-align: middle; }
+    .storage-maintenance .storage-detail { color: var(--app-muted); overflow-wrap: anywhere; }
+    .storage-maintenance .table td:first-child { overflow-wrap: anywhere; }
+</style>
+<div class="storage-maintenance">
+    <div class="d-flex flex-wrap justify-content-between gap-3 mb-3">
+        <div><h1 class="mb-1">Saved storage maintenance</h1><p class="text-muted mb-0">Compare saved selections with live storage, remove stale configuration, or reconnect moved secondary copies.</p></div>
+        <a asp-action="Index" class="btn btn-sm btn-outline-secondary align-self-start">Refresh checks</a>
+    </div>
+    @if (TempData["StorageMessage"] is string message) { <div class="alert alert-success" role="status">@message</div> }
+    @if (TempData["StorageError"] is string error) { <div class="alert alert-warning" role="alert">@error</div> }
+    <div class="alert alert-secondary small">Missing means a successful live inventory check confirmed absence. Unverified means the connection or identity check failed; removal is blocked. Actions here only change BareProx databases.</div>
+    <label class="form-check mb-3"><input type="checkbox" class="form-check-input" id="showPresent" /> <span class="form-check-label">Show present entries too</span></label>
+
+    <section class="card mb-4">
+        <div class="card-header"><h2 class="h5 mb-0">Saved NetApp volumes</h2></div>
+        <div class="table-responsive">
+            <table class="table mb-0"><thead><tr><th scope="col">Volume / saved identity</th><th scope="col">Controller</th><th scope="col">Live check</th><th scope="col">Action</th></tr></thead><tbody>
+            @foreach (var row in Model.Netapp)
+            {
+                <tr data-present="@(row.State == "Present" ? "1" : "0")" hidden="@(row.State == "Present")">
+                    <td><strong>@row.Name</strong><small class="storage-detail d-block">@row.Detail</small></td>
+                    <td>@row.Owner</td><td>@row.State</td>
+                    <td><a asp-action="ReviewVolume" asp-route-id="@row.Id" class="btn btn-sm btn-outline-warning">Review removal / remap</a></td>
+                </tr>
+            }
+            </tbody></table>
+        </div>
+        <div class="card-body text-muted small">Present entries are hidden by default. A moved replica must first be selected under its new NetApp controller.</div>
+    </section>
+    <section class="card mb-4">
+        <div class="card-header"><h2 class="h5 mb-0">Saved Proxmox storage selections</h2></div>
+        <div class="table-responsive">
+            <table class="table mb-0"><thead><tr><th scope="col">Storage</th><th scope="col">Proxmox cluster</th><th scope="col">Live check</th><th scope="col">Remove stale selection</th></tr></thead><tbody>
+            @foreach (var row in Model.Proxmox)
+            {
+                <tr data-present="@(row.State == "Present" ? "1" : "0")" hidden="@(row.State == "Present")">
+                    <td><strong>@row.Name</strong></td><td>@row.Owner</td><td>@row.State</td>
+                    <td>
+                    @if (row.Missing)
+                    {
+                        <form asp-action="RemoveProxmox" method="post" class="d-flex flex-wrap gap-2">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@row.Id" />
+                            <input name="confirmation" class="form-control form-control-sm w-auto" required placeholder="Type @row.Name" aria-label="Type storage @row.Name to confirm removal" autocomplete="off" />
+                            <button type="submit" class="btn btn-sm btn-outline-danger" disabled="@(!canManageStorage)">Remove selection</button>
+                        </form>
+                    }
+                    </td>
+                </tr>
+            }
+            </tbody></table>
+        </div>
+        <div class="card-body text-muted small">Proxmox selection removal does not delete backup copies. Review those separately under NetApp volumes. Referencing schedules and migration queue entries must be resolved first.</div>
+    </section>
+    <a asp-controller="Settings" asp-action="NetappHub" class="btn btn-outline-secondary btn-sm">NetApp settings</a>
+    <a asp-controller="Settings" asp-action="ProxmoxHub" class="btn btn-outline-secondary btn-sm">Proxmox settings</a>
+</div>
+@section Scripts {
+<script>
+document.getElementById('showPresent').addEventListener('change', function () {
+    document.querySelectorAll('[data-present="1"]').forEach(row => row.hidden = !this.checked);
+});
+document.querySelectorAll('.storage-maintenance form').forEach(form => form.addEventListener('submit', function () {
+    this.querySelectorAll('button').forEach(button => { button.disabled = true; button.textContent = 'Checking…'; });
+}));
+</script>
+}

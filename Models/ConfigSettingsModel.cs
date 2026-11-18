@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -48,6 +47,7 @@ namespace BareProx.Models
         /// <summary>Sub-model for the “Email Notifications” form (prefix: "Email")</summary>
         public EmailSettingsViewModel Email { get; set; }
         public UpdateSettingsViewModel Updates { get; set; } = new();
+        public IdentitySecuritySettingsViewModel Security { get; set; } = new();
         public AcmeSettingsViewModel? Acme { get; set; }
 
         /// <summary>List of time zones for the dropdown</summary>
@@ -61,6 +61,49 @@ namespace BareProx.Models
         public bool Enabled { get; set; }
         /// <summary>How often to check, in minutes. Default 360 (6h).</summary>
         public int FrequencyMinutes { get; set; } = 360;
+    }
+
+    // -------------------------------------------------------
+    // ASP.NET Identity account security (persisted in appsettings.json).
+    // IdentityOptions are reloaded on process restart, not on form save.
+    // -------------------------------------------------------
+    public sealed class IdentitySecuritySettingsViewModel
+    {
+        public const int DefaultGuiIdleTimeoutMinutes = 10;
+        public const int MinGuiIdleTimeoutMinutes = 1;
+        public const int MaxGuiIdleTimeoutMinutes = 1440;
+
+        [Display(Name = "Minimum password length")]
+        [Range(6, 128)]
+        public int RequiredLength { get; set; } = 6;
+
+        [Display(Name = "Minimum distinct characters")]
+        [Range(1, 128)]
+        public int RequiredUniqueChars { get; set; } = 1;
+
+        [Display(Name = "Require a digit")]
+        public bool RequireDigit { get; set; } = true;
+
+        [Display(Name = "Require a lowercase letter")]
+        public bool RequireLowercase { get; set; } = true;
+
+        [Display(Name = "Require an uppercase letter")]
+        public bool RequireUppercase { get; set; } = true;
+
+        [Display(Name = "Require a non-alphanumeric character")]
+        public bool RequireNonAlphanumeric { get; set; } = true;
+
+        [Display(Name = "Failed sign-in attempts before lockout")]
+        [Range(1, 50)]
+        public int MaxFailedAccessAttempts { get; set; } = 5;
+
+        [Display(Name = "Lockout duration (minutes)")]
+        [Range(1, 1440)]
+        public int DefaultLockoutMinutes { get; set; } = 5;
+
+        [Display(Name = "Inactive timeout (minutes)")]
+        [Range(MinGuiIdleTimeoutMinutes, MaxGuiIdleTimeoutMinutes)]
+        public int? GuiIdleTimeoutMinutes { get; set; }
     }
 
     // -------------------------------------------------------
@@ -170,8 +213,9 @@ namespace BareProx.Models
         [Display(Name = "Notify on backup success")]
         public bool OnBackupSuccess { get; set; }
 
-        [Display(Name = "Notify on backup failure")]
-        public bool OnBackupFailure { get; set; } = true;
+        [Display(Name = "Backup failure notification severity")]
+        [RegularExpression("^(None|Failure|Warnings)$", ErrorMessage = "Select None, Failure, or Warnings.")]
+        public string BackupNotificationSeverity { get; set; } = global::BareProx.Models.BackupNotificationSeverity.Warnings;
 
         [Display(Name = "Notify on restore success")]
         public bool OnRestoreSuccess { get; set; }
@@ -181,6 +225,9 @@ namespace BareProx.Models
 
         [Display(Name = "Notify on warnings / system alerts")]
         public bool OnWarnings { get; set; } = true;
+
+        // Individual, allowlisted system-alert email topics.
+        public List<string> AlertTopics { get; set; } = new();
 
         /// <summary>
         /// "Info" | "Warning" | "Error" | "Critical"
@@ -202,6 +249,9 @@ namespace BareProx.Models
 
         // The selected cluster to manage in tabs 2 & 3
         public ProxmoxCluster? SelectedCluster { get; set; }
+        public string? ClusterDeletionBlockReason { get; set; }
+        public Dictionary<int, string> HostDeletionBlockReasons { get; set; } = new();
+        public ProxmoxApiTokenPolicyStatus? ApiTokenPolicy { get; set; }
 
         // Tab 3: storage selection data (same as your SelectStorageViewModel)
         public SelectStorageViewModel? StorageView { get; set; }
@@ -218,6 +268,7 @@ namespace BareProx.Models
     {
         public IEnumerable<NetappController> Controllers { get; set; } = new List<NetappController>();
         public NetappController? Selected { get; set; }
+        public string? ControllerDeletionBlockReason { get; set; }
         public int? SelectedId { get; set; }
         public string? Message { get; set; }
     }
@@ -260,5 +311,6 @@ namespace BareProx.Models
 
         public int ProxmoxSnapshotWaitTimeoutMinutes { get; set; } = 30;
         public int CleanupBudgetMinutes { get; set; } = 30;
+        public int OntapCloneWaitTimeoutMinutes { get; set; } = 240;
     }
 }

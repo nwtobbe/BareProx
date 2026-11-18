@@ -1,0 +1,155 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Services.Migration.Planning.Templates.MigrationTemplatePlan
+@using System.Text.Json
+@using BareProx.Models
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService RbacAuthorization
+@{
+    ViewData["Title"] = "Migration template";
+    var canManageTemplates = (await RbacAuthorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.MigrationQueue)).Succeeded;
+    var vcenterConfigured = ViewBag.VCenterConfigured is true;
+    var tagCatalogTargets = ViewBag.TagCatalogTargets as Microsoft.AspNetCore.Mvc.Rendering.SelectListItem[]
+        ?? Array.Empty<Microsoft.AspNetCore.Mvc.Rendering.SelectListItem>();
+}
+<div class="migration-templates">
+<section class="card template-panel" aria-labelledby="templateEditorTitle">
+    <div class="card-header template-panel-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div>
+            <h1 id="templateEditorTitle" class="mb-1">Migration template</h1>
+            <p class="small text-muted mb-0">Choose the settings to reuse, then review the resulting VM settings before queueing.</p>
+        </div>
+        <a class="btn btn-outline-secondary" asp-route="MigrationTemplatesIndex">Back to templates</a>
+    </div>
+    <div class="card-body">
+<form id="template-editor" data-dirty-guard data-save-url="@(canManageTemplates ? (string?)ViewBag.SaveUrl : null)">
+    @Html.AntiForgeryToken()
+    <div id="template-error" class="alert alert-danger" role="alert" hidden></div>
+    <div class="row g-3">
+        <div class="col-md-6"><label class="form-label" for="template-name">Template name</label><input id="template-name" class="form-control field-md" maxlength="200" required /></div>
+        <div class="col-md-3"><label class="form-label" for="template-family">Guest OS</label><select id="template-family" class="form-select field-sm" required><option value="">Choose guest OS</option><option>Windows</option><option>Linux</option></select></div>
+        <div class="col-md-3"><label class="form-label" for="template-mode">Migration</label><select id="template-mode" class="form-select field-sm" required>
+            @if (!vcenterConfigured && Model.MigrationMode == "Automatic")
+            {
+                <option value="">Choose migration mode</option>
+            }
+            <option>Manual</option>
+            @if (vcenterConfigured)
+            {
+                <option>Automatic</option>
+            }
+        </select>
+        @if (!vcenterConfigured && Model.MigrationMode == "Automatic")
+        {
+            <div class="form-text">Automatic migration requires vCenter. Choose Manual explicitly to save a manual revision, or configure vCenter first.</div>
+        }</div>
+    </div>
+    <fieldset id="template-credentials" class="border rounded p-3 mt-4 template-section" hidden>
+        <legend class="float-none w-auto px-1 fs-5">Credentials</legend>
+        <p>Saved guest credentials are required for Automatic templates.</p>
+        <div class="row g-3">
+            <div class="col-md-6"><label class="form-label" for="template-user">Guest username</label><input id="template-user" class="form-control field-md" maxlength="512" autocomplete="off" /></div>
+            <div class="col-md-6"><label class="form-label" for="template-password">Guest password</label><input id="template-password" class="form-control field-md" type="password" maxlength="4096" autocomplete="new-password" /><div id="template-password-help" class="form-text"></div></div>
+        </div>
+        <p class="small text-muted mb-0 mt-2">Saved credentials are encrypted. Each source VM must still pass Verify before automatic migration can be queued.</p>
+        <p id="template-linux-credential-help" class="small text-muted mb-0 mt-2" hidden>Linux accounts may use root or existing sudo privileges. BareProx prefers <code>sudo -n</code> and can use the verified account password via <code>sudo -S</code> when sudo requires authentication; no sudoers edits are required.</p>
+    </fieldset>
+    <fieldset class="border rounded p-3 mt-4 template-section">
+        <legend class="float-none w-auto px-1 fs-5">Proxmox VM</legend>
+        <p class="small text-muted">Leave a setting unchecked to keep the VM's current value. VM name and ID, source disks, disk indices, bridges and VLANs are chosen for each VM.</p>
+        <div id="template-settings" class="row g-3"></div>
+        <p id="manual-hardware-note" class="small text-muted mt-3 mb-0" hidden>Prepare for VirtIO locks the SCSI controller to VirtIO SCSI single, disk bus to SATA and NIC model to VirtIO, just as in the migration dialog.</p>
+    </fieldset>
+    <fieldset class="border rounded p-3 mt-4 template-section">
+        <legend class="float-none w-auto px-1 fs-5">Disks</legend>
+        <div id="template-disk-settings" class="row g-3"></div>
+    </fieldset>
+    <fieldset class="border rounded p-3 mt-4 template-section">
+        <legend class="float-none w-auto px-1 fs-5">NICs</legend>
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label" for="template-mac-mode">MAC address default for all NICs</label>
+                <select id="template-mac-mode" class="form-select field-sm">
+                    <option value="Keep">Keep old</option>
+                    <option value="Auto">Auto (random)</option>
+                </select>
+                <div class="form-text">You can override the default for individual NICs when applying the template.</div>
+            </div>
+        </div>
+    </fieldset>
+    <div class="mt-4" id="template-tags-section">
+        <div class="mb-2" id="template-tag-catalog-target-field" hidden="@(tagCatalogTargets.Length <= 1)">
+            <label class="form-label" for="template-tag-catalog-target">Tag catalog cluster</label>
+            <select class="form-select field-md" id="template-tag-catalog-target">
+                @foreach (var target in tagCatalogTargets)
+                {
+                    <option value="@target.Value">@target.Text</option>
+                }
+            </select>
+            <div class="form-text">Browse tags for a cluster. This selection is not saved in the template.</div>
+        </div>
+        <div class="form-check" id="template-include-tags-field">
+            <input class="form-check-input" id="template-include-tags" type="checkbox" />
+            <label class="form-check-label" for="template-include-tags">Include Proxmox tags</label>
+        </div>
+        <div id="template-vm-tags" class="mt-2" hidden></div>
+    </div>
+    <section id="template-automatic" class="mt-4" hidden>
+        <fieldset class="border rounded p-3 template-section">
+            <legend class="float-none w-auto px-1 fs-5">Guest Prep</legend>
+            <p id="template-prep-help" class="small text-muted"></p>
+            <div id="template-prep" class="row g-3"></div>
+        </fieldset>
+    </section>
+    <div class="template-form-actions mt-4 pt-3 d-flex flex-wrap gap-2">
+        @if (canManageTemplates)
+        {
+            <button id="save-template" type="submit" class="btn btn-primary">Save template</button>
+        }
+        <a class="btn btn-secondary" asp-route="MigrationTemplatesIndex">Cancel</a>
+    </div>
+</form>
+        @if (canManageTemplates && ViewBag.TemplateId is Guid templateId)
+        {
+            <form asp-controller="MigrationTemplates" asp-action="Delete" asp-route-id="@templateId" method="post" class="border-top mt-3 pt-3 d-flex justify-content-end" data-template-delete data-template-name="@Model.Name">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="expectedVersion" value="@Model.Version" />
+                <button class="btn btn-sm btn-outline-danger" type="submit">Delete template</button>
+            </form>
+        }
+    </div>
+</section>
+</div>
+<script id="template-editor-data" type="application/json">@Html.Raw(JsonSerializer.Serialize(new {
+    Plan = Model with { Options = Model.ApplicableOptions },
+    HasSavedCredentials = ViewBag.HasSavedCredentials is true,
+    VCenterConfigured = vcenterConfigured,
+    Cpus = CapabilityCatalog.DefaultCpus,
+    Scsi = CapabilityCatalog.DefaultScsi,
+    Nics = CapabilityCatalog.DefaultNics,
+    CapabilitiesUrl = Url.Action("Capabilities", "Migration", new { isosOnly = true }),
+    TagsUrl = Url.Action("VmTags", "Migration")
+}))</script>
+<script src="~/js/migration-vm-tags.js" asp-append-version="true"></script>
+<script src="~/js/migration-template-editor.js" asp-append-version="true"></script>
+<script src="~/js/migration-template-list.js" asp-append-version="true"></script>

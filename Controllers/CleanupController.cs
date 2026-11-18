@@ -1,4 +1,4 @@
-﻿/*
+/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
  * Copyright (C) 2025-2026 Tobias Modig
@@ -19,6 +19,7 @@
  */
 
 using BareProx.Data;
+using Microsoft.AspNetCore.Authorization;
 using BareProx.Models;
 using BareProx.Services;
 using BareProx.Services.Netapp;
@@ -28,29 +29,54 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BareProx.Controllers
 {
-    public class CleanupController : Controller
+    [Authorize]
+    public partial class CleanupController : Controller
     {
         private readonly ApplicationDbContext _context;
         private readonly INetappFlexCloneService _netappFlexCloneService;
         private readonly ProxmoxService _proxmoxService;
         private readonly INetappVolumeService _netappVolumeService;
         private readonly INetappSnapshotService _netappSnapshotService;
+        private readonly ILogger<CleanupController> _logger;
 
         public CleanupController(
             ApplicationDbContext context,
             INetappFlexCloneService netappFlexCloneService,
             ProxmoxService proxmoxService,
             INetappVolumeService netappVolumeService,
-            INetappSnapshotService netappSnapshotService)
+            INetappSnapshotService netappSnapshotService,
+            ILogger<CleanupController> logger)
         {
             _context = context;
             _netappFlexCloneService = netappFlexCloneService;
             _proxmoxService = proxmoxService;
             _netappVolumeService = netappVolumeService;
             _netappSnapshotService = netappSnapshotService;
+            _logger = logger;
         }
 
         public async Task<IActionResult> Index(CancellationToken ct)
+        {
+            try
+            {
+                return await LoadInventoryAsync(ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                // A new navigation can abort the original inventory request.
+                return new EmptyResult();
+            }
+            catch (OperationCanceledException ex)
+            {
+                _logger.LogWarning(ex, "Storage cleanup inventory timed out.");
+                return View(new CleanupPageViewModel
+                {
+                    WarningMessage = "Storage inventory timed out. Refresh inventory to retry."
+                });
+            }
+        }
+
+        private async Task<IActionResult> LoadInventoryAsync(CancellationToken ct)
         {
             var pageVm = new CleanupPageViewModel();
 
@@ -166,8 +192,21 @@ namespace BareProx.Controllers
                                 ControllerId = controllerId
                             };
 
-                            var snapshotsOnDisk = await _netappSnapshotService
-                                .GetSnapshotsAsync(controllerId, selectedVolume.VolumeName, ct);
+                            List<string> snapshotsOnDisk;
+                            try
+                            {
+                                snapshotsOnDisk = await _netappSnapshotService
+                                    .GetSnapshotsAsync(controllerId, selectedVolume.VolumeName, ct);
+                            }
+                            catch (HttpRequestException error)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                pvs.InventoryError = error.StatusCode == System.Net.HttpStatusCode.NotFound
+                                    ? "Snapshot inventory unavailable (404). Verify that this selected volume still exists on this controller, then refresh."
+                                    : "Snapshot inventory unavailable. Check the controller connection and permissions, then refresh.";
+                                clusterVm.Volumes.Add(pvs);
+                                continue;
+                            }
 
                             // EF: fetch then build HashSet with comparer in-memory
                             var recordedSnapshotsList = await _context.BackupRecords
@@ -347,7 +386,7 @@ namespace BareProx.Controllers
             {
                 controllerId = await _context.NetappControllers
                                              .AsNoTracking()
-                                             .Select(c => c.Id)
+                                             .OrderBy(c => c.Id).Select(c => c.Id)
                                              .FirstOrDefaultAsync(ct);
             }
             if (controllerId == 0)

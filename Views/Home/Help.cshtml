@@ -1,4 +1,26 @@
-﻿@{
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@{
     ViewData["Title"] = "Help & User Guide";
     Layout = "_Layout";
     ViewBag.FullWidth = true; // <-- THIS makes the layout use container-fluid for this page
@@ -116,6 +138,51 @@
                         and presents a simple scheduling and jobs experience.
                     </p>
 
+                    <h2>VMware to Proxmox Migration</h2>
+                    <p>
+                        The Migration area includes an <a asp-controller="Migration" asp-action="Help">end-user Migration Help guide</a>
+                        covering supported automatic Linux distributions (Ubuntu 22.04/24.04/26.04 LTS,
+                        Debian 12/13, RHEL 8/9/10, Rocky Linux 8/9/10, AlmaLinux 9/10 and CentOS Stream 9/10),
+                        Windows migration, wave and shutdown status, and the separately confirmed
+                        <strong>Revert</strong> recovery operation. Automatic eligibility also depends on
+                        vCenter Guest Operations, guest verification and the source VM's snapshot and power state.
+                    </p>
+                    <p>
+                        Revert is not automatic rollback: it restores the recorded original VMware files from
+                        the pre-migration ONTAP safety snapshot only after strict source, destination and
+                        snapshot checks. See the Migration Help guide before using it.
+                    </p>
+
+                    <h2>Users, roles and access</h2>
+                    <p>
+                        BareProx requires a signed-in user in both development and release builds.
+                        On a new installation, configure the database, restart BareProx, then create
+                        the first <strong>Administrator</strong> under <strong>Setup → Create Administrator</strong>.
+                        Choose the username, email and password; no setup code or key file is needed.
+                        Complete this initial setup on a trusted network before exposing BareProx
+                        to other users.
+                    </p>
+                    <p>
+                        An Administrator can create and manage subsequent users under
+                        <strong>Settings → Users</strong> and assign their roles.
+                        Use <strong>Settings → Roles</strong> to change non-Administrator role permissions. The default roles are Administrator,
+                        Infrastructure Admin, Backup Operator, Migration Operator, Recovery Administrator
+                        and Viewer. A Viewer can inspect jobs, storage and migration status without
+                        starting or reverting migrations. The server checks permissions for every
+                        action; a visible button does not grant access.
+                    </p>
+                    <p>
+                        Migration Revert requires a separate permission.
+                        No user may delete, lock or demote the last available Administrator.
+                        Normal public self-registration is disabled.
+                    </p>
+                    <p>
+                        By default, BareProx signs you out after @(BareProx.Models.IdentitySecuritySettingsViewModel.DefaultGuiIdleTimeoutMinutes) minutes of GUI inactivity.
+                        Set the <strong>Inactive timeout (minutes)</strong> under <strong>Settings → Account Security</strong>.
+                        Changes take effect after a restart. Activity in any tab of the same sign-in keeps it active.
+                        Background refreshes and running jobs do not extend your sign-in.
+                    </p>
+
                     <h2>Requirements</h2>
                     <ul>
                         <li>Well.. Proxmox VE</li>
@@ -191,7 +258,7 @@
                     <h3>Snapshots</h3>
                     <ul>
                         <li>Browse NetApp snapshots per volume (BareProx automatically groups shared storage across hosts).</li>
-                        <li><strong>Mount</strong> a snapshot as a FlexClone for testing, validation, or file-level recovery.</li>
+                        <li>Right-click a snapshot and choose <strong>Mount snapshot…</strong> to mount it as a FlexClone.</li>
                         <li>
                             A green dot after the snapshot name means its contents are indexed.
                             Click the snapshot to expand the VM list, then right-click a VM disk to mount it
@@ -202,8 +269,8 @@
 
                     <h3>Restore</h3>
                     <ol>
-                        <li>Open <strong>Restore</strong> and pick a backup record or snapshot.</li>
-                        <li>Choose target storage, optional new VM name, and whether to remove NICs.</li>
+                        <li>Open <strong>Restore</strong>. Use <strong>Datastore</strong> to filter backups, then pick a VM and snapshot.</li>
+                        <li>Choose a target host, restore type, and whether to start the VM disconnected from the network.</li>
                         <li>Run the restore and follow status in <strong>Jobs</strong>.</li>
                     </ol>
 

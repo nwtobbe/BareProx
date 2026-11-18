@@ -11,11 +11,11 @@ If you can help, comment on—or better, open a pull request for—the linked issue.
 | #11 | Multiple netapp controllers cause confusion     | None									| **Fixed in 1.0.2511.0513**					|
 | #10 | Retention daily is not keeping correct retention| None									| **Rejected, working**							|
 | #9  | Toggle volumes not getting filled				| None									| **Fixed in 1.0.2510.3115**					|
-| #8  | Failed to apply Export-policy during restore	| Run again								| **Minor patch but not tested fully yet**		|
+| #8  | Failed to apply Export-policy during restore	| Run again								| **Fixed**										|
 | #7  | vmid should not be added to vmid.conf			| remove entry							| **Fixed**										|
 | #6  | paused VM not resumed by BareProx				| manual resume							| **Fixed by lchanouha**						|
 | #5  | Snapmirror relationships not updating			| none									| **Fixed**										|
 | #4  | EFI-drives										| Move them offline						| **Fixed**										|
-| #3  | Cloud-Init Drives								| Recreate them according to Proxmox	| **No fix available**							|
+| #3  | Cloud-Init Drives								| Recreate them according to Proxmox	| **recreate**									|
 | #2  | TPM-devices										| Do not use!							| **In progress by Proxmox**					|
 | #1  | Restore from Secondary does not work.			| None									| **Fixed**										|

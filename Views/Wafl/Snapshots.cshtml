@@ -1,6 +1,31 @@
-﻿@model List<BareProx.Models.NetappControllerTreeDto>
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
 
+@model List<BareProx.Models.NetappControllerTreeDto>
+
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
 @{
+    var canMountSnapshots = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.BackupRestore)).Succeeded;
     ViewData["Title"] = "Proxmox Volumes with Snapshots";
 
     // Null-safe ViewBag access
@@ -15,144 +40,203 @@
     }
 }
 
-<h2>Proxmox Volumes with Snapshots</h2>
-
 <style>
-    .snapshot-name {
+    #volumeTree .snapshot-controller-header {
         cursor: pointer;
+        list-style: none;
     }
 
-        .snapshot-name.snapshot-has-vms {
-            text-decoration: underline;
-        }
+    #volumeTree .snapshot-controller-header::-webkit-details-marker { display: none; }
 
-    .snapshot-index-flag {
-        font-size: 0.8rem;
-        margin-left: 0.35rem;
-        vertical-align: middle;
+    #volumeTree .snapshot-controller-header:focus-visible {
+        outline: 2px solid var(--app-accent);
+        outline-offset: -3px;
     }
 
-    .vm-header {
-        cursor: pointer;
+    #volumeTree .snapshot-disclosure::before {
+        content: "+";
+        color: var(--app-muted);
+    }
+
+    #volumeTree details[open] > summary .snapshot-disclosure::before,
+    #volumeTree button[aria-expanded="true"] .snapshot-disclosure::before {
+        content: "−";
     }
 </style>
 
-<input type="text" id="searchBox" class="form-control mb-3" placeholder="Search volumes or snapshots..." />
+<section class="card mb-3" aria-labelledby="snapshotsTitle">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <h1 id="snapshotsTitle" class="mb-0">Snapshots</h1>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <form method="get" asp-action="Snapshots" class="d-flex align-items-center gap-2 mb-0">
+                <label for="clusterSelect" class="small text-body-secondary mb-0">Cluster</label>
+                <select id="clusterSelect" name="clusterId" class="form-select form-select-sm w-auto"
+                        onchange="this.form.submit()">
+                    @foreach (var c in clusters)
+                    {
+                        if (clusterIdVal == c.Id)
+                        {
+                            <option value="@c.Id" selected>@c.Name</option>
+                        }
+                        else
+                        {
+                            <option value="@c.Id">@c.Name</option>
+                        }
+                    }
+                </select>
+            </form>
+            <label for="searchBox" class="visually-hidden">Search controllers, SVMs, volumes or snapshots</label>
+            <input type="search" id="searchBox" class="form-control form-control-sm field-md" placeholder="Search snapshots or volumes…" autocomplete="off" />
+        </div>
+    </div>
+</section>
 
-<form method="get" asp-action="Snapshots" class="mb-3">
-    <label for="clusterSelect"><strong>Select Proxmox Cluster:</strong></label>
-    <select id="clusterSelect" name="clusterId" class="form-select d-inline w-auto ms-2" onchange="this.form.submit()">
-        @foreach (var c in clusters)
-        {
-            if (clusterIdVal == c.Id)
-            {
-                <option value="@c.Id" selected>@c.Name</option>
-            }
-            else
-            {
-                <option value="@c.Id">@c.Name</option>
-            }
-        }
-    </select>
-</form>
+@if (ViewBag.Warning is string warning)
+{
+    <div class="alert alert-warning" role="status">@warning</div>
+}
 
 <div id="volumeTree" data-cluster-id="@clusterIdVal">
-    @for (int controllerIdx = 0; controllerIdx < (Model?.Count ?? 0); controllerIdx++)
+    @if (Model == null || Model.Count == 0)
     {
-        var controller = Model[controllerIdx];
-        <div class="card mb-3 volume-card">
-            <div class="card-header bg-dark text-white">
-                <strong>@(controller?.ControllerName ?? "(unknown controller)")</strong>
-                @if (controller?.IsPrimary == false)
+        <div class="card"><div class="card-body text-body-secondary">No NetApp controllers or selected volumes found.</div></div>
+    }
+    else
+    {
+        var systemGroups = new[]
+        {
+            (IsPrimary: true, HeadingId: "primarySystemsTitle", Title: "Primary systems"),
+            (IsPrimary: false, HeadingId: "secondarySystemsTitle", Title: "Secondary systems")
+        };
+
+        foreach (var group in systemGroups)
+        {
+            var controllers = Model.Where(controller => controller.IsPrimary == group.IsPrimary).ToList();
+            <section class="mb-4" aria-labelledby="@group.HeadingId" data-snapshot-system-group>
+                <h3 id="@group.HeadingId" class="h6 mb-2">@group.Title</h3>
+                @if (controllers.Count == 0)
                 {
-                    <span class="badge bg-warning text-dark ms-2">Secondary</span>
+                    <p class="text-body-secondary small mb-0">No systems configured.</p>
                 }
-            </div>
-            <div class="card-body">
-                @for (int svmIdx = 0; svmIdx < (controller?.Svms?.Count ?? 0); svmIdx++)
+                @foreach (var controller in controllers)
                 {
-                    var svm = controller!.Svms![svmIdx];
-                    <div class="mb-2">
-                        <h6>@(svm?.Name ?? "(unknown SVM)")</h6>
+                    var volumeCount = controller.Svms?.Sum(s => s.Volumes?.Count ?? 0) ?? 0;
+                    var snapshotCount = controller.Svms?.Sum(s => s.Volumes?.Sum(v =>
+                        v.Snapshots?.Count(n => !string.IsNullOrWhiteSpace(n)) ?? 0) ?? 0) ?? 0;
 
-                        @for (int volIdx = 0; volIdx < (svm?.Volumes?.Count ?? 0); volIdx++)
-                        {
-                            var volume = svm!.Volumes![volIdx];
-                            var collapseId = $"snapshots_{controllerIdx}_{svmIdx}_{volIdx}";
-                            <div class="card mb-1 ms-3 volume-card">
-                                <div class="card-header p-2">
-                                    <button class="btn btn-sm btn-link text-start w-100"
-                                            type="button"
-                                            data-bs-toggle="collapse"
-                                            data-bs-target="#@collapseId">
-                                        📦 @(volume?.VolumeName ?? "(unknown volume)")
-                                    </button>
-                                </div>
-                                <div id="@collapseId" class="collapse">
-                                    <div class="card-body p-2">
-                                        @if (volume?.Snapshots?.Any(s => !string.IsNullOrWhiteSpace(s)) == true)
+                    <details class="card mb-3 controller-card" data-controller-name="@(controller.ControllerName?.ToLowerInvariant() ?? "")">
+                        <summary class="card-header snapshot-controller-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <span class="d-flex align-items-center gap-2">
+                                <span class="snapshot-disclosure" aria-hidden="true"></span>
+                                <strong>@(controller.ControllerName ?? "(unknown controller)")</strong>
+                            </span>
+                            <span class="small text-body-secondary">@volumeCount volumes · @snapshotCount snapshots</span>
+                        </summary>
+                        <div class="table-responsive">
+                            <table class="table table-hover table-sm align-middle mb-0 snapshots-volume-table">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">Volume</th>
+                                        <th scope="col" class="text-end">Snapshots</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @for (int svmIdx = 0; svmIdx < (controller.Svms?.Count ?? 0); svmIdx++)
+                                    {
+                                        var svm = controller.Svms![svmIdx];
+                                        @for (int volIdx = 0; volIdx < (svm.Volumes?.Count ?? 0); volIdx++)
                                         {
-                                            <ul class="list-group snapshot-list">
-                                                @foreach (var snap in volume.Snapshots.Where(s => !string.IsNullOrWhiteSpace(s)))
-                                                {
-                                                    var snapName = snap!.Trim();
-                                                    var isIndexed = volume.IndexedSnapshotNames != null &&
-                                                    volume.IndexedSnapshotNames.Contains(snapName);
-
-                                                    <li class="list-group-item snapshot-item"
-                                                        data-volume="@(volume?.VolumeName ?? string.Empty)"
-                                                        data-vserver="@(volume?.Vserver ?? string.Empty)"
-                                                        data-snapshot="@snapName"
-                                                        data-controller-id="@(controller?.ControllerId ?? 0)"
-                                                        data-is-primary="@(controller?.IsPrimary == true ? "true" : "false")">
-
-                                                        <div class="d-flex justify-content-between align-items-center">
-                                                            <span class="snapshot-name">
-                                                                @snapName
-                                                                <span class="snapshot-index-flag @(isIndexed ? "text-success" : "text-muted")"
-                                                                      title="@(isIndexed ? "Indexed (VM disks known for this snapshot)" : "Not indexed yet")">
-                                                                    @(isIndexed ? "●" : "○")
-                                                                </span>
-                                                            </span>
-
-                                                            <button type="button"
-                                                                    class="btn btn-sm btn-outline-primary"
-                                                                    data-bs-toggle="modal"
-                                                                    data-bs-target="#mountModal"
-                                                                    data-volume="@(volume?.VolumeName ?? string.Empty)"
-                                                                    data-vserver="@(volume?.Vserver ?? string.Empty)"
-                                                                    data-snapshot="@snapName"
-                                                                    data-controller-id="@(controller?.ControllerId ?? 0)"
-                                                                    data-is-primary="@(controller?.IsPrimary == true ? "true" : "false")">
-                                                                Mount
-                                                            </button>
-                                                        </div>
-
-                                                        <!-- VM + disk tree will be rendered here via AJAX -->
-                                                        <div class="snapshot-vm-tree mt-2" style="display:none;"></div>
-                                                    </li>
-                                                }
-                                            </ul>
+                                            var volume = svm.Volumes![volIdx];
+                                            var collapseId = $"snapshots_{controller.ControllerId}_{svmIdx}_{volIdx}";
+                                            var names = volume.Snapshots?
+                                                .Where(name => !string.IsNullOrWhiteSpace(name))
+                                                .ToList() ?? new List<string>();
+                                            <tr class="volume-row"
+                                                data-search-text="@($"{svm.Name} {volume.VolumeName}".ToLowerInvariant())">
+                                                <td>
+                                                    <div class="d-flex align-items-center gap-2">
+                                                        <button class="btn btn-sm btn-outline-secondary flex-shrink-0" type="button"
+                                                                data-bs-toggle="collapse" data-bs-target="#@collapseId"
+                                                                aria-expanded="false" aria-controls="@collapseId"
+                                                                aria-label="Toggle snapshots for @(volume.VolumeName ?? "unknown volume")">
+                                                            <span class="snapshot-disclosure" aria-hidden="true"></span>
+                                                        </button>
+                                                        <span class="text-break fw-semibold">@(volume.VolumeName ?? "(unknown volume)")</span>
+                                                    </div>
+                                                </td>
+                                                <td class="text-end"><span class="badge bg-secondary">@names.Count</span></td>
+                                            </tr>
+                                            <tr class="volume-detail-row">
+                                                <td colspan="2" class="p-0">
+                                                    <div id="@collapseId" class="collapse snapshots-detail-surface">
+                                                        @if (names.Count > 0)
+                                                        {
+                                                            <div class="table-responsive">
+                                                                <table class="table table-sm table-hover align-middle mb-0 snapshots-detail-table">
+                                                                    <thead>
+                                                                        <tr>
+                                                                            <th scope="col">Snapshot</th>
+                                                                            <th scope="col">Inventory</th>
+                                                                        </tr>
+                                                                    </thead>
+                                                                    <tbody class="snapshot-list">
+                                                                        @foreach (var snap in names)
+                                                                        {
+                                                                            var snapName = snap.Trim();
+                                                                            var isIndexed = volume.IndexedSnapshotNames != null &&
+                                                                                volume.IndexedSnapshotNames.Contains(snapName);
+                                                                            <tr class="snapshot-item"
+                                                                                data-volume="@(volume.VolumeName ?? string.Empty)"
+                                                                                data-vserver="@(volume.Vserver ?? string.Empty)"
+                                                                                data-snapshot="@snapName"
+                                                                                data-controller-id="@controller.ControllerId"
+                                                                                data-is-primary="@(controller.IsPrimary ? "true" : "false")">
+                                                                                <td>
+                                                                                    <button type="button"
+                                                                                            class="snapshot-name btn btn-link btn-sm p-0 text-start text-decoration-none"
+                                                                                            title="Click to show VMs and disks. Right-click to mount the snapshot."
+                                                                                            aria-keyshortcuts="Shift+F10">
+                                                                                        @snapName
+                                                                                    </button>
+                                                                                    <div class="snapshot-vm-tree mt-2" style="display:none;"></div>
+                                                                                </td>
+                                                                                <td>
+                                                                                    <span class="small @(isIndexed ? "text-success" : "text-body-secondary")"
+                                                                                          title="@(isIndexed ? "Indexed (VM disks known for this snapshot)" : "Not indexed yet")">
+                                                                                        @(isIndexed ? "Indexed" : "Not indexed")
+                                                                                    </span>
+                                                                                </td>
+                                                                            </tr>
+                                                                        }
+                                                                    </tbody>
+                                                                </table>
+                                                            </div>
+                                                        }
+                                                        else
+                                                        {
+                                                            <div class="px-3 py-2 text-body-secondary small">No snapshots found.</div>
+                                                        }
+                                                    </div>
+                                                </td>
+                                            </tr>
                                         }
-                                        else
-                                        {
-                                            <p class="text-muted ms-2">No snapshots found.</p>
-                                        }
-                                    </div>
-                                </div>
-                            </div>
-                        }
-                    </div>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
                 }
-            </div>
-        </div>
+            </section>
+        }
     }
 </div>
+<p id="snapshotSearchEmpty" class="text-body-secondary d-none" role="status">No matching volumes or snapshots.</p>
+<div id="snapshotMountResult" class="alert alert-success d-none" role="status"></div>
 
 <!-- Mount Snapshot Modal -->
 <div class="modal fade" id="mountModal" tabindex="-1" aria-labelledby="mountModalLabel" aria-hidden="true">
     <div class="modal-dialog">
-        <form asp-controller="Wafl" asp-action="MountSnapshot" method="post">
+        <form id="mountSnapshotForm" asp-controller="Wafl" asp-action="MountSnapshot" method="post" asp-antiforgery="true">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title" id="mountModalLabel">Mount Snapshot</h5>
@@ -173,13 +257,14 @@
 
                     <div class="mb-3">
                         <label for="modalMountIp" class="form-label">Select Mount IP</label>
-                        <select name="MountIp" id="modalMountIp" class="form-select" required>
+                        <select name="MountIp" id="modalMountIp" class="form-select field-md" required>
                             <option disabled selected value="">Loading...</option>
                         </select>
                     </div>
+                    <div id="snapshotMountError" class="alert alert-danger d-none small" role="alert"></div>
                 </div>
                 <div class="modal-footer">
-                    <button type="submit" class="btn btn-primary">Mount</button>
+                    <button type="submit" class="btn btn-primary" disabled>Mount</button>
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 </div>
             </div>
@@ -187,13 +272,8 @@
     </div>
 </div>
 
-<!-- VM Disk Context Menu -->
-<div id="diskContextMenu"
-     class="dropdown-menu"
-     style="position:absolute; display:none; z-index:2000;">
-    <button class="dropdown-item" type="button" data-action="mount-on-vm">
-        Mount on VM…
-    </button>
+<div id="snapshotContextMenu" class="dropdown-menu" style="position:fixed; z-index:2000;">
+    <button class="dropdown-item" type="button"></button>
 </div>
 
 <!-- Attach Disk from Snapshot Modal -->
@@ -225,7 +305,7 @@
 
                 <div class="mb-3">
                     <label for="attachTargetVm" class="form-label"><strong>Mount on VM</strong></label>
-                    <select id="attachTargetVm" class="form-select">
+                    <select id="attachTargetVm" class="form-select field-md">
                         <option value="">Loading VMs…</option>
                     </select>
                     <div id="attachTargetVmHint" class="form-text">
@@ -247,7 +327,7 @@
 
                             <div class="mb-2">
                                 <label for="attachBusType" class="form-label small mb-1">Bus type</label>
-                                <select id="attachBusType" class="form-select form-select-sm">
+                                <select id="attachBusType" class="form-select form-select-sm field-sm">
                                     <option value="scsi">SCSI</option>
                                     <option value="sata">SATA</option>
                                     <option value="ide">IDE</option>
@@ -261,7 +341,7 @@
                                 </label>
                                 <input type="number"
                                        id="attachDiskIndex"
-                                       class="form-control form-control-sm"
+                                       class="form-control form-control-sm field-xs"
                                        min="0"
                                        step="1"
                                        placeholder="auto" />
@@ -274,7 +354,7 @@
                                 <label for="attachDiskKey" class="form-label small mb-1">Disk key (e.g. scsi0)</label>
                                 <input type="text"
                                        id="attachDiskKey"
-                                       class="form-control form-control-sm"
+                                       class="form-control form-control-sm field-md"
                                        placeholder="scsi0 / sata1 / ide2…"
                                        readonly />
                             </div>
@@ -295,7 +375,7 @@
                     </div>
                 </div>
 
-                <div id="attachError" class="alert alert-danger d-none small"></div>
+                <div id="attachError" class="alert alert-danger d-none small" role="alert"></div>
                 <div id="attachInfo" class="alert alert-info d-none small"></div>
             </div>
             <div class="modal-footer">
@@ -312,30 +392,133 @@
 
 @section Scripts {
     <script>
-        // Live search: match controller header OR any snapshot text inside card
+        // Filter by controller/SVM/volume or individual snapshot. Keep matching
+        // snapshot rows inside their volume and expand only relevant containers.
         document.getElementById("searchBox").addEventListener("input", function () {
-            const query = (this.value || "").toLowerCase();
-            const cards = document.querySelectorAll(".volume-card");
-
-            cards.forEach(card => {
-                const headerEl = card.querySelector(".card-header");
-                const header = (headerEl ? headerEl.innerText : "").toLowerCase();
-
-                const snapshotItems = card.querySelectorAll(".snapshot-list li");
-                const snapshots = Array.from(snapshotItems).map(li => (li.innerText || "").toLowerCase());
-
-                card.style.display = (header.includes(query) || snapshots.some(s => s.includes(query))) ? "" : "none";
+            const query = (this.value || "").trim().toLowerCase();
+            let shown = 0;
+            const tree = document.getElementById('volumeTree');
+            tree.querySelectorAll(".controller-card").forEach(card => {
+                const controllerMatches = query !== '' && (card.dataset.controllerName || '').includes(query);
+                let visibleInController = false;
+                card.querySelectorAll(".volume-row").forEach(row => {
+                    const detail = row.nextElementSibling;
+                    const volumeMatches = controllerMatches || (row.dataset.searchText || '').includes(query);
+                    let snapshotMatches = false;
+                    detail?.querySelectorAll(".snapshot-item").forEach(snapshot => {
+                        const matches = !query || volumeMatches ||
+                            (snapshot.dataset.snapshot || '').toLowerCase().includes(query);
+                        snapshot.style.display = matches ? '' : 'none';
+                        if (matches) snapshotMatches = true;
+                    });
+                    const visible = !query || volumeMatches || snapshotMatches;
+                    row.style.display = visible ? '' : 'none';
+                    if (detail) detail.style.display = visible ? '' : 'none';
+                    if (visible) {
+                        shown++;
+                        visibleInController = true;
+                        if (query && snapshotMatches && !volumeMatches) {
+                            const collapse = detail?.querySelector('.collapse');
+                            if (collapse) bootstrap.Collapse.getOrCreateInstance(collapse, { toggle: false }).show();
+                        }
+                    }
+                });
+                card.classList.toggle('d-none', Boolean(query) && !visibleInController);
+                if (query && visibleInController) card.open = true;
             });
+            for (const group of tree.querySelectorAll('[data-snapshot-system-group]')) {
+                group.classList.toggle('d-none', Boolean(query) && !group.querySelector('.controller-card:not(.d-none)'));
+            }
+            document.getElementById('snapshotSearchEmpty').classList.toggle('d-none', !query || shown !== 0);
         });
 
-        // Modal: fill values and load NFS IPs safely
+        const canMountSnapshots = @(canMountSnapshots ? "true" : "false");
+
+        async function runMount(dialog, button, error, request) {
+            if (dialog.dataset.mountBusy === 'true') return;
+            const controls = [...dialog.querySelectorAll('button, select, input:not([type=hidden]), textarea:not([readonly])')];
+            const enabled = controls.filter(control => !control.disabled);
+            const originalLabel = button.textContent;
+            const result = document.getElementById('snapshotMountResult');
+            dialog.dataset.mountBusy = 'true';
+            dialog.setAttribute('aria-busy', 'true');
+            for (const control of enabled) control.disabled = true;
+            button.textContent = 'Mounting…';
+            error.classList.add('d-none');
+            result.classList.add('d-none');
+
+            let message;
+            try {
+                const response = await request();
+                const contentType = response.headers.get('content-type') || '';
+                const data = contentType.includes('application/json') ? await response.json() : null;
+                if (!response.ok || data?.ok !== true) {
+                    const detail = !response.ok && contentType.includes('text/plain') ? await response.text() : '';
+                    throw new Error(data?.error || detail || 'The mount could not be confirmed.');
+                }
+                message = data.message || 'Mount completed.';
+            } catch (errorResponse) {
+                error.textContent = errorResponse instanceof TypeError
+                    ? 'Connection lost before the mount could be confirmed. Check Proxmox before retrying.'
+                    : errorResponse.message;
+                error.classList.remove('d-none');
+            } finally {
+                delete dialog.dataset.mountBusy;
+                dialog.removeAttribute('aria-busy');
+                for (const control of enabled) control.disabled = false;
+                button.textContent = originalLabel;
+            }
+
+            if (message) {
+                result.textContent = message;
+                result.classList.remove('d-none');
+                bootstrap.Modal.getInstance(dialog)?.hide();
+            }
+        }
+
+        for (const id of ['mountModal', 'attachDiskModal']) {
+            document.getElementById(id).addEventListener('hide.bs.modal', function (event) {
+                if (this.dataset.mountBusy === 'true') event.preventDefault();
+            });
+        }
+
+        const snapshotMountForm = document.getElementById('mountSnapshotForm');
+        const snapshotMountButton = snapshotMountForm.querySelector('button[type=submit]');
+        const snapshotMountError = document.getElementById('snapshotMountError');
+        const mountIpSelect = document.getElementById('modalMountIp');
+        let mountIpRequest;
+
+        snapshotMountForm.addEventListener('submit', function (event) {
+            event.preventDefault();
+            if (!canMountSnapshots || snapshotMountButton.disabled || !this.reportValidity()) return;
+            const body = new FormData(this);
+            void runMount(this.closest('.modal'), snapshotMountButton, snapshotMountError, () => fetch(this.action, {
+                method: 'POST',
+                redirect: 'manual',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body
+            }));
+        });
+
+        document.getElementById('mountModal').addEventListener('hidden.bs.modal', () => mountIpRequest?.abort());
+
+        // Load export IPs for the selected snapshot before enabling Mount.
         document.getElementById('mountModal').addEventListener('show.bs.modal', async function (event) {
-            const button = event.relatedTarget;
-            const volume = (button?.getAttribute('data-volume') || '').trim();
-            const vserver = (button?.getAttribute('data-vserver') || '').trim();
-            const snapshot = (button?.getAttribute('data-snapshot') || '').trim();
-            const controllerId = (button?.getAttribute('data-controller-id') || '0').trim();
-            const isPrimary = ((button?.getAttribute('data-is-primary') || 'false') === "true");
+            if (!canMountSnapshots) {
+                event.preventDefault();
+                return;
+            }
+            mountIpRequest?.abort();
+            const request = new AbortController();
+            mountIpRequest = request;
+            snapshotMountButton.disabled = true;
+            snapshotMountError.classList.add('d-none');
+            const snapshotRow = event.relatedTarget;
+            const volume = (snapshotRow?.dataset.volume || '').trim();
+            const vserver = (snapshotRow?.dataset.vserver || '').trim();
+            const snapshot = (snapshotRow?.dataset.snapshot || '').trim();
+            const controllerId = (snapshotRow?.dataset.controllerId || '0').trim();
+            const isPrimary = snapshotRow?.dataset.isPrimary === 'true';
 
             // Hidden fields
             document.getElementById('modalVolumeName').value = volume;
@@ -349,13 +532,17 @@
             if (warningEl) warningEl.style.display = isPrimary ? 'none' : '';
 
             // Load NFS IPs
-            const mountIpSelect = document.getElementById('modalMountIp');
             mountIpSelect.innerHTML = '<option disabled selected value="">Loading...</option>';
 
             try {
                 const url = `/Wafl/GetNfsIps?vserver=${encodeURIComponent(vserver)}&controllerId=${encodeURIComponent(controllerId)}`;
-                const res = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-                const data = await res.json().catch(() => ({}));
+                const res = await fetch(url, {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                    signal: request.signal
+                });
+                if (!res.ok) throw new Error('Could not load mount IPs.');
+                const data = await res.json();
+                if (request.signal.aborted) return;
                 const ips = Array.isArray(data.ips) ? data.ips : [];
 
                 if (ips.length === 0) {
@@ -368,9 +555,11 @@
                         opt.text = ip;
                         mountIpSelect.appendChild(opt);
                     });
+                    snapshotMountButton.disabled = false;
                 }
             } catch {
-                mountIpSelect.innerHTML = '<option disabled>Error loading IPs</option>';
+                if (!request.signal.aborted)
+                    mountIpSelect.innerHTML = '<option disabled>Error loading IPs</option>';
             }
         });
 
@@ -441,7 +630,7 @@
                             title.textContent = `${vmIdForTitle} — ${vmNameForTitle}`;
 
                             const badge = document.createElement('span');
-                            badge.className = 'badge bg-light text-dark';
+                            badge.className = 'badge bg-secondary';
                             const disksArr = vm.disks ?? vm.Disks ?? [];
                             badge.textContent = `${disksArr.length} disk(s)`;
 
@@ -520,16 +709,18 @@
             });
         })();
 
-        // Right-click context menu + attach-disk modal logic
+        // Snapshot and disk right-click actions, plus the attach-disk form.
         (function () {
+            if (!canMountSnapshots) return;
             const tree = document.getElementById('volumeTree');
-            const menu = document.getElementById('diskContextMenu');
+            const menu = document.getElementById('snapshotContextMenu');
+            const mountAction = menu.querySelector('button');
+            const snapshotModal = document.getElementById('mountModal');
             const modalEl = document.getElementById('attachDiskModal');
 
-            if (!tree || !menu || !modalEl) return;
-
             const clusterId = parseInt(tree.getAttribute('data-cluster-id') || '0', 10) || 0;
-            let currentDisk = null;
+            let menuTarget = null;
+            let menuTrigger = null;
 
             const attachVolumeNameEl = document.getElementById('attachVolumeName');
             const attachSnapshotNameEl = document.getElementById('attachSnapshotName');
@@ -556,40 +747,59 @@
 
             const bsModal = new bootstrap.Modal(modalEl);
 
-            function hideMenu() {
-                menu.style.display = 'none';
-                currentDisk = null;
+            function hideMenu(restoreFocus = false) {
+                menu.classList.remove('show');
+                if (restoreFocus) menuTrigger?.focus({ preventScroll: true });
+                menuTarget = null;
+                menuTrigger = null;
             }
 
-            // Right-click on vm-disk-item → context menu
+            function showMenu(target, trigger, x, y) {
+                menuTarget = target;
+                menuTrigger = trigger;
+                mountAction.textContent = target.matches('.vm-disk-item') ? 'Mount on VM…' : 'Mount snapshot…';
+                menu.classList.add('show');
+                const left = Math.max(0, Math.min(x, document.documentElement.clientWidth - menu.offsetWidth));
+                const top = Math.max(0, Math.min(y, document.documentElement.clientHeight - menu.offsetHeight));
+                menu.style.left = left + 'px';
+                menu.style.top = top + 'px';
+                mountAction.focus({ preventScroll: true });
+            }
+
             tree.addEventListener('contextmenu', function (e) {
-                const diskEl = e.target.closest('.vm-disk-item');
-                if (!diskEl) return;
+                const disk = e.target.closest('.vm-disk-item');
+                const snapshot = e.target.closest('.snapshot-item');
+                if (!disk && (!snapshot || e.target.closest('.snapshot-vm-tree'))) return;
 
                 e.preventDefault();
-                currentDisk = diskEl;
-
-                const x = e.pageX;
-                const y = e.pageY;
-                menu.style.left = x + 'px';
-                menu.style.top = y + 'px';
-                menu.style.display = 'block';
+                const trigger = snapshot?.querySelector('.snapshot-name');
+                const bounds = trigger?.getBoundingClientRect();
+                const useTriggerPosition = e.clientX === 0 && e.clientY === 0 && bounds;
+                showMenu(disk || snapshot, trigger, useTriggerPosition ? bounds.left : e.clientX,
+                    useTriggerPosition ? bounds.bottom : e.clientY);
             });
 
-            // Click on context menu item
-            menu.addEventListener('click', function (e) {
-                const item = e.target.closest('[data-action]');
-                if (!item || !currentDisk) {
-                    hideMenu();
-                    return;
-                }
+            tree.addEventListener('keydown', function (e) {
+                const trigger = e.target.closest('.snapshot-name');
+                if (!trigger || !(e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10'))) return;
 
-                const action = item.getAttribute('data-action');
-                if (action === 'mount-on-vm') {
-                    openAttachModalForCurrentDisk();
-                }
+                e.preventDefault();
+                const bounds = trigger.getBoundingClientRect();
+                showMenu(trigger.closest('.snapshot-item'), trigger, bounds.left, bounds.bottom);
+            });
 
+            mountAction.addEventListener('click', function () {
+                const target = menuTarget;
+                const trigger = menuTrigger;
                 hideMenu();
+                if (!target) return;
+
+                if (target.matches('.vm-disk-item')) {
+                    openAttachModalForDisk(target);
+                } else {
+                    snapshotModal.addEventListener('hidden.bs.modal', () => trigger?.focus({ preventScroll: true }), { once: true });
+                    bootstrap.Modal.getOrCreateInstance(snapshotModal).show(target);
+                }
             });
 
             document.addEventListener('click', function (e) {
@@ -597,16 +807,29 @@
             });
 
             document.addEventListener('keydown', function (e) {
-                if (e.key === 'Escape') hideMenu();
+                if (e.key === 'Escape' && menuTarget) {
+                    e.preventDefault();
+                    hideMenu(true);
+                }
             });
 
+            let vmListRequest;
+            modalEl.addEventListener('hidden.bs.modal', () => vmListRequest?.abort());
+
             async function loadVmListForCluster(selectedVmId) {
+                vmListRequest?.abort();
+                const request = new AbortController();
+                vmListRequest = request;
                 attachTargetVmEl.innerHTML = '<option value="">Loading VMs…</option>';
 
                 try {
                     const url = `/Wafl/GetClusterVms?clusterId=${encodeURIComponent(clusterId)}`;
-                    const res = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                    const res = await fetch(url, {
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                        signal: request.signal
+                    });
                     const data = await res.json().catch(() => ({}));
+                    if (request.signal.aborted) return;
                     const vms = Array.isArray(data.vms) ? data.vms : [];
 
                     if (vms.length === 0) {
@@ -622,12 +845,21 @@
                         if (String(vm.vmId) === String(selectedVmId)) opt.selected = true;
                         attachTargetVmEl.appendChild(opt);
                     });
+                    await loadPreview();
                 } catch {
-                    attachTargetVmEl.innerHTML = '<option value="">Failed to load VMs.</option>';
+                    if (!request.signal.aborted)
+                        attachTargetVmEl.innerHTML = '<option value="">Failed to load VMs.</option>';
                 }
             }
 
+            let previewRequest;
+            modalEl.addEventListener('hidden.bs.modal', () => previewRequest?.abort());
+
             async function loadPreview() {
+                if (modalEl.dataset.mountBusy === 'true') return;
+                previewRequest?.abort();
+                const request = new AbortController();
+                previewRequest = request;
                 attachErrorEl.classList.add('d-none');
                 attachInfoEl.classList.add('d-none');
                 attachMountBtn.disabled = true;
@@ -658,7 +890,9 @@
                 try {
                     const res = await fetch('/Wafl/PrepareAttachDisk', {
                         method: 'POST',
+                        signal: request.signal,
                         headers: {
+                            'RequestVerificationToken': document.querySelector('#mountSnapshotForm input[name="__RequestVerificationToken"]').value,
                             'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
                             'X-Requested-With': 'XMLHttpRequest'
                         },
@@ -666,6 +900,7 @@
                     });
 
                     const data = await res.json().catch(() => ({}));
+                    if (request.signal.aborted) return;
                     if (!data.ok) {
                         attachErrorEl.textContent = data.error || 'Failed to prepare disk attach.';
                         attachErrorEl.classList.remove('d-none');
@@ -695,6 +930,7 @@
                     }
 
                 } catch {
+                    if (request.signal.aborted) return;
                     attachErrorEl.textContent = 'Error while loading disk configuration.';
                     attachErrorEl.classList.remove('d-none');
                     attachExistingDisksEl.textContent = '(error)';
@@ -703,10 +939,7 @@
                 }
             }
 
-            function openAttachModalForCurrentDisk() {
-                if (!currentDisk) return;
-
-                const li = currentDisk;
+            function openAttachModalForDisk(li) {
                 const snapLi = li.closest('.snapshot-item');
                 if (!snapLi) return;
 
@@ -750,7 +983,7 @@
                 attachMountBtn.disabled = true;
 
                 // Load VM list and preselect source VM
-                loadVmListForCluster(sourceVmId).then(loadPreview);
+                void loadVmListForCluster(sourceVmId);
                 bsModal.show();
             }
 
@@ -766,13 +999,11 @@
                 loadPreview();
             });
 
-            attachMountBtn.addEventListener('click', async function () {
+            attachMountBtn.addEventListener('click', function () {
                 const targetVmId = attachTargetVmEl.value;
-                if (!targetVmId) return;
+                if (!targetVmId || attachMountBtn.disabled || modalEl.dataset.mountBusy === 'true') return;
 
-                attachErrorEl.classList.add('d-none');
                 attachInfoEl.classList.add('d-none');
-                attachMountBtn.disabled = true;
 
                 const diskKey = (attachDiskKeyEl.value || '').trim();
                 const diskValue = (attachDiskValueEl.value || '').trim();
@@ -780,7 +1011,6 @@
                 if (!diskKey || !diskValue) {
                     attachErrorEl.textContent = 'Disk key and value are required.';
                     attachErrorEl.classList.remove('d-none');
-                    attachMountBtn.disabled = false;
                     return;
                 }
 
@@ -797,35 +1027,12 @@
                 body.set('busType', attachBusTypeEl.value || '');
                 body.set('preferredIndex', attachDiskIndexEl.value || '');
 
-                try {
-                    const res = await fetch('/Wafl/MountDiskFromSnapshot', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                            'X-Requested-With': 'XMLHttpRequest'
-                        },
-                        body: body.toString()
-                    });
-
-                    const data = await res.json().catch(() => ({}));
-                    if (!data.ok) {
-                        attachErrorEl.textContent = data.error || 'Mount failed.';
-                        attachErrorEl.classList.remove('d-none');
-                        attachMountBtn.disabled = false;
-                        return;
-                    }
-
-                    attachInfoEl.textContent = data.message || 'Disk mounted successfully.';
-                    attachInfoEl.classList.remove('d-none');
-                    setTimeout(() => {
-                        bsModal.hide();
-                    }, 1200);
-
-                } catch {
-                    attachErrorEl.textContent = 'Error while calling mount endpoint.';
-                    attachErrorEl.classList.remove('d-none');
-                    attachMountBtn.disabled = false;
-                }
+                void runMount(modalEl, attachMountBtn, attachErrorEl, () => fetch('@Url.Action("MountDiskFromSnapshot", "Wafl")', {
+                    method: 'POST',
+                    redirect: 'manual',
+                    headers: { 'RequestVerificationToken': document.querySelector('#mountSnapshotForm input[name="__RequestVerificationToken"]').value, 'X-Requested-With': 'XMLHttpRequest' },
+                    body
+                }));
             });
         })();
     </script>

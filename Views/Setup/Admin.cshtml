@@ -1,0 +1,118 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<IdentityUser> IdentityUsers
+@model BareProx.Models.BootstrapAdminViewModel
+@{
+    ViewData["Title"] = "Create your Administrator";
+    Layout = "_SetupLayout";
+    var passwordOptions = IdentityUsers.Options.Password;
+}
+<section class="setup-shell" aria-labelledby="setup-title">
+    <div class="setup-main">
+        <div class="setup-steps" aria-label="Setup progress">
+            <span class="setup-step is-complete">01 · Database</span>
+            <span class="setup-step is-complete">02 · Restart</span>
+            <span class="setup-step is-current" aria-current="step">03 · Administrator</span>
+        </div>
+        <p class="setup-eyebrow">Final setup step</p>
+        <h1 id="setup-title" class="setup-title">Create your Administrator</h1>
+        <p class="setup-lead">Choose the account that will manage BareProx. You'll sign in with the <strong>username</strong> and password; an email address is not required.</p>
+
+        <form asp-controller="Setup" asp-action="Admin" method="post" autocomplete="off" id="setupAdminForm">
+            @Html.AntiForgeryToken()
+            <div asp-validation-summary="ModelOnly" class="setup-validation text-danger mb-3" role="alert"></div>
+            <div class="setup-field">
+                <label asp-for="UserName" class="form-label">Administrator username</label>
+                <input asp-for="UserName" class="form-control" placeholder="Choose a username"
+                       autocomplete="username" minlength="2" maxlength="128" required />
+                <span asp-validation-for="UserName" class="text-danger"></span>
+            </div>
+            <div class="setup-field">
+                <label asp-for="Email" class="form-label">
+                    Email address <span class="setup-optional">Optional</span>
+                </label>
+                <input asp-for="Email" type="email" class="form-control" autocomplete="email"
+                       placeholder="name@example.com" />
+                <span asp-validation-for="Email" class="text-danger"></span>
+                <p class="setup-help">Not used to sign in. You can leave this blank.</p>
+            </div>
+            <div class="setup-divider"></div>
+            <div class="setup-field">
+                <label asp-for="Password" class="form-label">Password</label>
+                <input asp-for="Password" type="password" class="form-control"
+                       autocomplete="new-password" minlength="@passwordOptions.RequiredLength" required />
+                <span asp-validation-for="Password" class="text-danger"></span>
+                <p class="setup-help">
+                    Minimum @passwordOptions.RequiredLength characters and @passwordOptions.RequiredUniqueChars distinct characters.
+                    @(passwordOptions.RequireDigit ? "Include a number. " : "")
+                    @(passwordOptions.RequireUppercase ? "Include an uppercase letter. " : "")
+                    @(passwordOptions.RequireLowercase ? "Include a lowercase letter. " : "")
+                    @(passwordOptions.RequireNonAlphanumeric ? "Include a symbol." : "")
+                </p>
+            </div>
+            <div class="setup-field">
+                <label asp-for="ConfirmPassword" class="form-label">Confirm password</label>
+                <input asp-for="ConfirmPassword" type="password" class="form-control"
+                       autocomplete="new-password" required aria-describedby="setupPasswordMatch" />
+                <span asp-validation-for="ConfirmPassword" class="text-danger"></span>
+                <p id="setupPasswordMatch" class="setup-help" aria-live="polite"></p>
+            </div>
+            <div class="setup-action-row">
+                <button class="setup-primary-button" type="submit">Create Administrator <span aria-hidden="true">→</span></button>
+            </div>
+        </form>
+    </div>
+    <aside class="setup-aside" aria-label="Administrator guidance">
+        <div>
+            <p class="setup-aside-kicker">Secure access</p>
+            <h2>Your first privileged account</h2>
+            <ol class="setup-checklist">
+                <li><span class="setup-list-number" aria-hidden="true">1</span><span>Only the initial installation with <strong>no existing users</strong> can use this form.</span></li>
+                <li><span class="setup-list-number" aria-hidden="true">2</span><span>Administrator has full permissions, including creating and managing other users.</span></li>
+                <li><span class="setup-list-number" aria-hidden="true">3</span><span>The last available Administrator is protected from deletion, lockout and demotion.</span></li>
+            </ol>
+        </div>
+        <div class="setup-note">Create this account on a trusted network. BareProx never supplies a default administrator password.</div>
+    </aside>
+</section>
+
+@section Scripts {
+    <partial name="_ValidationScriptsPartial" />
+    <script>
+        (() => {
+            const password = document.getElementById('Password');
+            const confirm = document.getElementById('ConfirmPassword');
+            const status = document.getElementById('setupPasswordMatch');
+            if (!password || !confirm || !status) return;
+            function updateConfirmation() {
+                const mismatch = !!confirm.value && password.value !== confirm.value;
+                confirm.setCustomValidity(mismatch ? 'Passwords do not match.' : '');
+                status.textContent = mismatch ? 'Passwords do not match yet.' :
+                    (confirm.value ? 'Passwords match.' : '');
+                status.classList.toggle('text-danger', mismatch);
+            }
+            password.addEventListener('input', updateConfirmation);
+            confirm.addEventListener('input', updateConfirmation);
+        })();
+    </script>
+}

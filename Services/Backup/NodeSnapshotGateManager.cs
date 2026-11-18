@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -15,7 +15,7 @@
  * GNU Affero General Public License for more details.
  *
  * You should have received a copy of the GNU Affero General Public License
- * along with BareProx. If not, see <https://www.gnu.org/licenses/>..
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
 using BareProx.Models;
@@ -94,7 +94,7 @@ namespace BareProx.Services.Backup
         public async ValueTask<IDisposable> AcquireCreateAsync(string? node, CancellationToken ct)
         {
             // Read current limit at creation time (avoids “old limit” semaphores after Apply/clear)
-            var limit = Math.Max(1, Volatile.Read(ref _createLimit));
+            var limit = Math.Max(1, _createLimit);
 
             var sem = _create.GetOrAdd(Key(node), _ => new SemaphoreSlim(limit, limit));
             await sem.WaitAsync(ct).ConfigureAwait(false);
@@ -103,7 +103,7 @@ namespace BareProx.Services.Backup
 
         public async ValueTask<IDisposable> AcquireDeleteAsync(string? node, CancellationToken ct)
         {
-            var limit = Math.Max(1, Volatile.Read(ref _deleteLimit));
+            var limit = Math.Max(1, _deleteLimit);
 
             var sem = _delete.GetOrAdd(Key(node), _ => new SemaphoreSlim(limit, limit));
             await sem.WaitAsync(ct).ConfigureAwait(false);

@@ -1,172 +1,185 @@
-﻿@model List<BareProx.Models.SnapMirrorRelationGraphDto>
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model List<BareProx.Models.SnapMirrorRelationGraphDto>
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService RbacAuthorization
+@inject BareProx.Services.IAppTimeZoneService AppTimeZone
 
 @{
     ViewBag.Title = "SnapMirror Relationships";
+    var canUpdate = (await RbacAuthorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.InfrastructureManage)).Succeeded;
+    var staleBeforeUtc = DateTime.UtcNow.AddMinutes(-5);
 }
 
-<div class="container mt-4">
-    <h2 class="mb-4">SnapMirror Relationships</h2>
-    <div class="row">
-        @if (!Model.Any())
-        {
-            <div class="col-12">
-                <div class="alert alert-info">No SnapMirror relationships found.</div>
-            </div>
-        }
-        @foreach (var rel in Model)
-        {
-            <div class="col-md-6">
-                <div class="card mb-4 shadow-sm">
-                    <!-- Card header: clusters + status badge -->
-                    <div class="card-header d-flex align-items-center justify-content-between" style="background-color: #f9f9f9;">
-                        <div>
-                            <strong>@rel.SourceController</strong>
-                            <span class="mx-2">→</span>
-                            <strong>@rel.DestinationController</strong>
-                        </div>
-                        <span class="badge @(rel.Health == "Healthy" ? "bg-success" : "bg-warning")">
-                            @rel.Health
-                        </span>
-                    </div>
-                    <!-- SVG Volume Replication Graphic -->
-                    <div style="width: 100%; background: #fcfcfc; padding: 0.75rem 0 0.25rem 0;">
-                        <svg height="90" width="100%" viewBox="0 0 700 90" style="vertical-align:middle;">
-                            <!-- Source Volume Disk -->
-                            <g>
-                                <ellipse cx="80" cy="35" rx="35" ry="28" fill="#2986cc" />
-                                <text x="80" y="39" text-anchor="middle" dominant-baseline="middle" fill="white" font-size="20" font-weight="bold">R/W</text>
-                            </g>
-                            <!-- Arrow shaft -->
-                            <line x1="120" y1="35" x2="580" y2="35" stroke="#2986cc" stroke-width="12" />
-                            <!-- Pointy arrowhead pointing RIGHT -->
-                            <polygon points="560,55 560,15 590,35" fill="#2986cc" />
-                            <!-- Replication type above arrow -->
-                            <text x="350" y="25" text-anchor="middle" fill="#555" font-size="17">
-                                @(!string.IsNullOrEmpty(rel.PolicyType) ? rel.PolicyType : "")
-                            </text>
-                            <!-- Destination Volume Disk -->
-                            <g>
-                                <ellipse cx="630" cy="35" rx="35" ry="28" fill="#2986cc" />
-                                <text x="630" y="39" text-anchor="middle" dominant-baseline="middle" fill="white" font-size="20" font-weight="bold">R/O</text>
-                            </g>
-                            <!-- Volume names UNDER the disks -->
-                            <text x="80" y="85" text-anchor="middle" fill="#333" font-size="14">@rel.SourceVolume</text>
-                            <text x="610" y="85" text-anchor="middle" fill="#333" font-size="14">@rel.DestinationVolume</text>
-                        </svg>
-                    </div>
-                    <!-- Card Body: No more "Source Volume" or "Destination Volume" rows -->
-                    <div class="card-body">
-                        <div class="mb-2">
-                            <span class="fw-bold">Lag:</span>
-                            <span class="badge bg-secondary">@rel.LagTime</span>
-                        </div>
-                        <div class="mb-2">
-                            <span class="fw-bold">Snapshots:</span>
-                            <div class="d-flex">
-                                <div>
-                                    <span class="text-muted">Primary</span>:
-                                    <span class="badge bg-primary">H: @rel.HourlySnapshotsPrimary</span>
-                                    <span class="badge bg-primary">D: @rel.DailySnapshotsPrimary</span>
-                                    <span class="badge bg-primary">W: @rel.WeeklySnapshotsPrimary</span>
-                                </div>
-                                <div class="ms-4">
-                                    <span class="text-muted">Secondary</span>:
-                                    <span class="badge bg-secondary">H: @rel.HourlySnapshotsSecondary/@rel.HourlyRetention</span>
-                                    <span class="badge bg-secondary">D: @rel.DailySnapshotsSecondary/@rel.DailyRetention</span>
-                                    <span class="badge bg-secondary">W: @rel.WeeklySnapshotsSecondary/@rel.WeeklyRetention</span>
-                                    @if (!string.IsNullOrEmpty(rel.PolicyName))
-                                    {
-                                        var lockedText = string.IsNullOrWhiteSpace(rel.LockedPeriod) ? "" : $"<br/>Locked: {FormatIso8601Duration(rel.LockedPeriod)}";
-                                        var tooltip = $"Policy: {rel.PolicyName}<br/>" +
-                                        $"Type: {rel.PolicyType}<br/>" +
-                                        "Retention:<br/>" +
-                                        $"&nbsp;&nbsp;Hourly: {rel.HourlyRetention}<br/>" +
-                                        $"&nbsp;&nbsp;Daily: {rel.DailyRetention}<br/>" +
-                                        $"&nbsp;&nbsp;Weekly: {rel.WeeklyRetention}" +
-                                        lockedText;
-                                        <div class="mt-1">
-                                            <span class="fw-bold">Policy:</span>
-                                            <span class="badge bg-dark"
-                                                  data-bs-toggle="tooltip"
-                                                  data-bs-html="true"
-                                                  title="@tooltip">
-                                                @rel.PolicyName
-                                            </span>
-                                        </div>
-                                    }
-                                </div>
-                            </div>
-                        </div>
-                        <div class="mt-3 d-flex gap-2">
-                            <button class="btn btn-sm btn-primary update-btn"
-                                    data-relationuuid="@rel.RelationUuid">
-                                Update Now
-                            </button>
-                            <a class="btn btn-sm btn-outline-info"
-                               href="@Url.Action("Snapshots", "Wafl")">
-                                Show Snapshots
-                            </a>
-                        </div>
-                        <div class="update-result mt-2 text-info" style="display:none;"></div>
-                    </div>
-                </div>
-            </div>
-        }
+<div class="container-fluid mt-4">
+    <div class="d-flex flex-wrap align-items-start justify-content-between gap-2 mb-3">
+        <div>
+            <h1 class="mb-1">SnapMirror Relationships</h1>
+            <div class="small text-muted">Saved inventory refreshed in the background</div>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-outline-secondary" asp-action="SnapMirrorGraph">Reload saved data</a>
+            <a class="btn btn-sm btn-outline-info" asp-action="Snapshots">Show Snapshots</a>
+        </div>
     </div>
+
+    @if (Model.Count == 0)
+    {
+        <p class="alert alert-info">No saved SnapMirror relationships for enabled volumes.</p>
+    }
+    else
+    {
+        <div class="card shadow-sm">
+            <div class="table-responsive">
+                <table class="table align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">Source</th>
+                            <th scope="col">Destination</th>
+                            <th scope="col">Status</th>
+                            <th scope="col">Lag</th>
+                            <th scope="col">Snapshots</th>
+                            <th scope="col">Policy</th>
+                            <th scope="col">Relationships checked</th>
+                            @if (canUpdate)
+                            {
+                                <th scope="col">Actions</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var rel in Model)
+                        {
+                            <tr>
+                                <th scope="row">
+                                    <div class="fw-semibold text-break">@rel.SourceVolume</div>
+                                    <div class="small text-muted fw-normal">@rel.SourceController @rel.SourceSvm</div>
+                                </th>
+                                <td>
+                                    <div class="fw-semibold text-break">@rel.DestinationVolume</div>
+                                    <div class="small text-muted">@rel.DestinationController @rel.DestinationSvm</div>
+                                </td>
+                                <td>
+                                    <span class="badge @(rel.Health == "Healthy" ? "bg-success" : "bg-warning text-dark")">@rel.Health</span>
+                                    @if (!string.IsNullOrWhiteSpace(rel.RelationshipState))
+                                    {
+                                        <div class="small mt-1 text-capitalize">@rel.RelationshipState.Replace('_', ' ')</div>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(rel.LastTransferState))
+                                    {
+                                        <div class="small text-muted">Transfer · @rel.LastTransferState.Replace('_', ' ')</div>
+                                    }
+                                </td>
+                                <td class="text-nowrap">@(string.IsNullOrWhiteSpace(rel.LagTime) ? "—" : rel.LagTime)</td>
+                                <td class="small text-nowrap">
+                                    <div title="Source snapshot counts. H = hourly, D = daily, W = weekly.">
+                                        <span class="text-muted">Source</span>
+                                        H @rel.HourlySnapshotsPrimary · D @rel.DailySnapshotsPrimary · W @rel.WeeklySnapshotsPrimary
+                                    </div>
+                                    <div title="Destination snapshot counts / policy retention. H = hourly, D = daily, W = weekly.">
+                                        <span class="text-muted">Destination</span>
+                                        H @rel.HourlySnapshotsSecondary<span>/@rel.HourlyRetention</span> ·
+                                        D @rel.DailySnapshotsSecondary<span>/@rel.DailyRetention</span> ·
+                                        W @rel.WeeklySnapshotsSecondary<span>/@rel.WeeklyRetention</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div>@(string.IsNullOrWhiteSpace(rel.PolicyName) ? "—" : rel.PolicyName)</div>
+                                    @if (!string.IsNullOrWhiteSpace(rel.PolicyType))
+                                    {
+                                        <div class="small text-muted">@rel.PolicyType</div>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(rel.LockedPeriod))
+                                    {
+                                        <div class="small text-muted">Locked · @rel.LockedPeriod</div>
+                                    }
+                                </td>
+                                <td class="small text-nowrap">
+                                    @if (rel.ObservedAtUtc is DateTime observedUtc)
+                                    {
+                                        <time datetime="@observedUtc.ToString("O")">@AppTimeZone.ConvertUtcToApp(observedUtc).ToString("yyyy-MM-dd HH:mm:ss")</time>
+                                        @if (observedUtc < staleBeforeUtc)
+                                        {
+                                            <div><span class="badge bg-warning text-dark">Older than 5 min</span></div>
+                                        }
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">Not recorded</span>
+                                    }
+                                </td>
+                                @if (canUpdate)
+                                {
+                                    <td>
+                                        <button type="button" class="btn btn-sm btn-primary text-nowrap update-btn"
+                                                data-relationuuid="@rel.RelationUuid">
+                                            Update Now
+                                        </button>
+                                        <div class="small update-result" role="status"></div>
+                                    </td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
 </div>
 
-@functions {
-    public string FormatIso8601Duration(string isoDuration)
-    {
-        if (string.IsNullOrEmpty(isoDuration)) return "";
-        var regex = new System.Text.RegularExpressions.Regex(@"^P((?<days>\d+)D)?(T((?<hours>\d+)H)?((?<minutes>\d+)M)?((?<seconds>\d+)S)?)?$");
-        var match = regex.Match(isoDuration);
-        if (!match.Success) return isoDuration;
-        var parts = new List<string>();
-        if (int.TryParse(match.Groups["days"].Value, out var days) && days > 0) parts.Add($"{days}d");
-        if (int.TryParse(match.Groups["hours"].Value, out var hours) && hours > 0) parts.Add($"{hours}h");
-        if (int.TryParse(match.Groups["minutes"].Value, out var minutes) && minutes > 0) parts.Add($"{minutes}m");
-        if (int.TryParse(match.Groups["seconds"].Value, out var seconds) && seconds > 0) parts.Add($"{seconds}s");
-        return string.Join(" ", parts);
-    }
-}
-
 @section Scripts {
-    <script>
-        $(document).ready(function () {
-            $('.update-btn').click(function () {
-                var btn = $(this);
-                var resultBox = btn.closest('.card-body').find('.update-result');
-                btn.prop('disabled', true);
-                resultBox.text('').hide();
+    @if (canUpdate)
+    {
+        <div id="snapMirrorAntiforgery" hidden>@Html.AntiForgeryToken()</div>
+<script>
+            for (const button of document.querySelectorAll('.update-btn')) {
+                button.addEventListener('click', async () => {
+                    const feedback = button.closest('td').querySelector('.update-result');
+                    button.disabled = true;
+                    feedback.classList.remove('text-danger', 'text-success');
+                    feedback.textContent = 'Requesting update…';
+                    try {
+                        const response = await fetch('@Url.Action("UpdateSnapMirror", "Wafl")', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'RequestVerificationToken': document.querySelector('#snapMirrorAntiforgery input').value },
+                            body: new URLSearchParams({ relationUuid: button.dataset.relationuuid })
+                        });
+                        const result = await response.json().catch(() => null);
+                        if (!response.ok || result?.success !== true)
+                            throw new Error(result?.message || 'SnapMirror update request failed.');
 
-                $.ajax({
-                    url: '@Url.Action("UpdateSnapMirror", "Wafl")',
-                    method: 'POST',
-                    data: {
-                        relationUuid: btn.data('relationuuid')
-                    },
-                    success: function (res) {
-                        if (res.success) {
-                            resultBox.text(res.message).show().removeClass('text-danger').addClass('text-success');
-                        } else {
-                            resultBox.text(res.message).show().removeClass('text-success').addClass('text-danger');
-                        }
-                    },
-                    error: function () {
-                        resultBox.text('Unexpected error.').show().removeClass('text-success').addClass('text-danger');
-                    },
-                    complete: function () {
-                        btn.prop('disabled', false);
+                        feedback.textContent = result.message;
+                        feedback.classList.add('text-success');
+                    } catch (error) {
+                        feedback.textContent = error.message;
+                        feedback.classList.add('text-danger');
+                    } finally {
+                        button.disabled = false;
                     }
                 });
-            });
-
-            // Enable Bootstrap tooltips (with HTML support)
-            var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-            tooltipTriggerList.forEach(function (el) {
-                new bootstrap.Tooltip(el);
-            });
-        });
-    </script>
+            }
+        </script>
+    }
 }

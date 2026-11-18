@@ -1,12 +1,37 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
 @model BareProx.Controllers.MigrationReportEmailPageModel
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
 @{
+    var canSendReports = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.ReportsSend)).Succeeded;
     ViewData["Title"] = "Email migration reports";
 }
 <div class="container mt-4 mb-5">
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
     <div>
       <div class="text-muted text-uppercase small">BareProx / Migration</div>
-      <h1 class="h2 mb-1">Email migration reports</h1>
+      <h1 class="mb-1">Email migration reports</h1>
       <div class="text-muted">Send a report now or create an automatic schedule. Time zone: <strong>@Model.ZoneName</strong></div>
     </div>
     <a class="btn btn-outline-secondary" asp-controller="MigrationReports" asp-action="Index">← Back to Reports</a>
@@ -20,20 +45,22 @@
         <div class="card-body">
           <form asp-controller="MigrationReportEmail" asp-action="Send" method="post" id="sendNowForm">
             @Html.AntiForgeryToken()
-            <div class="mb-3"><label class="form-label" for="sendRecipient">Recipient</label><input id="sendRecipient" name="Recipient" type="email" maxlength="254" class="form-control" required placeholder="reports@example.com" /></div>
+            <fieldset disabled="@(!canSendReports)">
+            <div class="mb-3"><label class="form-label" for="sendRecipient">Recipient</label><input id="sendRecipient" name="Recipient" type="email" maxlength="254" class="form-control field-lg" required placeholder="reports@example.com" /></div>
             <div class="mb-3"><label class="form-label" for="sendRange">Include migrations</label>
-              <select id="sendRange" name="Range" class="form-select">
+              <select id="sendRange" name="Range" class="form-select field-md">
                 <option value="All">All history</option>
                 <option value="LastDays">Last number of days</option>
                 <option value="Custom">Custom date range</option>
               </select>
             </div>
-            <div id="sendDaysGroup" class="mb-3" hidden><label class="form-label" for="sendDays">Days</label><input id="sendDays" name="LastDays" type="number" min="1" max="3650" value="1" class="form-control" /></div>
+            <div id="sendDaysGroup" class="mb-3" hidden><label class="form-label" for="sendDays">Days</label><input id="sendDays" name="LastDays" type="number" min="1" max="3650" value="1" class="form-control field-xs" /></div>
             <div id="sendCustomGroup" hidden class="row g-2 mb-3">
-              <div class="col-6"><label class="form-label" for="sendFrom">From</label><input id="sendFrom" name="FromDate" type="date" class="form-control" /></div>
-              <div class="col-6"><label class="form-label" for="sendTo">To (inclusive)</label><input id="sendTo" name="ToDate" type="date" class="form-control" /></div>
+              <div class="col-6"><label class="form-label" for="sendFrom">From</label><input id="sendFrom" name="FromDate" type="date" class="form-control field-sm" /></div>
+              <div class="col-6"><label class="form-label" for="sendTo">To (inclusive)</label><input id="sendTo" name="ToDate" type="date" class="form-control field-sm" /></div>
             </div>
             <button class="btn btn-primary" type="submit"><i class="bi bi-envelope"></i> Send email</button>
+            </fieldset>
           </form>
         </div>
       </div>
@@ -44,16 +71,18 @@
         <div class="card-body">
           <form asp-controller="MigrationReportEmail" asp-action="Add" method="post">
             @Html.AntiForgeryToken()
-            <div class="mb-3"><label class="form-label" for="scheduleRecipient">Recipient</label><input id="scheduleRecipient" name="Recipient" class="form-control" type="email" maxlength="254" required placeholder="reports@example.com" /></div>
+            <fieldset disabled="@(!canSendReports)">
+            <div class="mb-3"><label class="form-label" for="scheduleRecipient">Recipient</label><input id="scheduleRecipient" name="Recipient" class="form-control field-lg" type="email" maxlength="254" required placeholder="reports@example.com" /></div>
             <div class="row g-3 mb-3">
-              <div class="col-md-6"><label class="form-label" for="scheduleFrequency">Frequency</label><select name="Frequency" id="scheduleFrequency" class="form-select"><option value="Daily">Every day</option><option value="Weekly">Every week</option><option value="Monthly">Every month</option></select></div>
-              <div class="col-md-6"><label class="form-label" for="scheduleTime">Time (@Model.ZoneName)</label><input name="LocalTime" id="scheduleTime" type="time" class="form-control" value="08:00" required /></div>
-              <div class="col-md-6" id="weeklyDay" hidden><label class="form-label" for="weekday">Day of week</label><select name="DayOfWeek" id="weekday" class="form-select"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="7">Sunday</option></select></div>
-              <div class="col-md-6" id="monthlyDay" hidden><label class="form-label" for="monthday">Day of month</label><input name="DayOfMonth" id="monthday" type="number" class="form-control" min="1" max="31" value="1" /><div class="form-text">31 becomes the last day in shorter months.</div></div>
+              <div class="col-md-6"><label class="form-label" for="scheduleFrequency">Frequency</label><select name="Frequency" id="scheduleFrequency" class="form-select field-sm"><option value="Daily">Every day</option><option value="Weekly">Every week</option><option value="Monthly">Every month</option></select></div>
+              <div class="col-md-6"><label class="form-label" for="scheduleTime">Time (@Model.ZoneName)</label><input name="LocalTime" id="scheduleTime" type="time" class="form-control field-sm" value="08:00" required /></div>
+              <div class="col-md-6" id="weeklyDay" hidden><label class="form-label" for="weekday">Day of week</label><select name="DayOfWeek" id="weekday" class="form-select field-md"><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option><option value="7">Sunday</option></select></div>
+              <div class="col-md-6" id="monthlyDay" hidden><label class="form-label" for="monthday">Day of month</label><input name="DayOfMonth" id="monthday" type="number" class="form-control field-xs" min="1" max="31" value="1" /><div class="form-text">31 becomes the last day in shorter months.</div></div>
             </div>
-            <div class="mb-3"><label class="form-label" for="scheduleRange">Reporting period</label><select name="Range" id="scheduleRange" class="form-select"><option value="PreviousPeriod">Previous scheduled period (1 day / 7 days / 1 month)</option><option value="SinceLast">Since last successful report</option><option value="LastDays">Last number of days</option><option value="All">All history</option></select></div>
-            <div class="mb-3" id="scheduleDaysGroup" hidden><label class="form-label" for="scheduleDays">Days to include</label><input name="LastDays" id="scheduleDays" type="number" class="form-control" min="1" max="3650" value="1" /></div>
+            <div class="mb-3"><label class="form-label" for="scheduleRange">Reporting period</label><select name="Range" id="scheduleRange" class="form-select field-md"><option value="PreviousPeriod">Previous scheduled period (1 day / 7 days / 1 month)</option><option value="SinceLast">Since last successful report</option><option value="LastDays">Last number of days</option><option value="All">All history</option></select></div>
+            <div class="mb-3" id="scheduleDaysGroup" hidden><label class="form-label" for="scheduleDays">Days to include</label><input name="LastDays" id="scheduleDays" type="number" class="form-control field-xs" min="1" max="3650" value="1" /></div>
             <button type="submit" class="btn btn-primary">Create schedule</button>
+            </fieldset>
           </form>
         </div>
       </div>
@@ -63,7 +92,7 @@
     <div class="card-header bg-primary text-white"><strong>Scheduled reports</strong></div>
     <div class="table-responsive">
       <table class="table align-middle mb-0">
-        <thead class="table-light"><tr><th>Recipient</th><th>Frequency</th><th>Time</th><th>Range</th><th>Next run</th><th>Last sent</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+        <thead class="table-light"><tr><th scope="col">Recipient</th><th scope="col">Frequency</th><th scope="col">Time</th><th scope="col">Range</th><th scope="col">Next run</th><th scope="col">Last sent</th><th scope="col">Status</th><th scope="col" class="text-end">Actions</th></tr></thead>
         <tbody>
           @foreach (var schedule in Model.Schedules)
           {
@@ -75,8 +104,8 @@
               <td>@(schedule.LastSuccessUtc?.ToString("yyyy-MM-dd HH:mm 'UTC'") ?? "Never")</td>
               <td>@if (!schedule.Enabled) { <span class="badge bg-secondary">Paused</span> } else if (!string.IsNullOrEmpty(schedule.LastError)) { <span class="badge bg-danger" title="@schedule.LastError">Retrying</span> } else { <span class="badge bg-success">Active</span> }</td>
               <td class="text-end text-nowrap">
-                <form asp-controller="MigrationReportEmail" asp-action="SetEnabled" method="post" class="d-inline">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@schedule.Id" /><input type="hidden" name="enabled" value="@(schedule.Enabled ? "false" : "true")" /><button type="submit" class="btn btn-sm btn-outline-secondary">@(schedule.Enabled ? "Pause" : "Resume")</button></form>
-                <form asp-controller="MigrationReportEmail" asp-action="Remove" method="post" class="d-inline" onsubmit="return confirm('Remove this email schedule?');">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@schedule.Id" /><button type="submit" class="btn btn-sm btn-outline-danger">Remove</button></form>
+                <form asp-controller="MigrationReportEmail" asp-action="SetEnabled" method="post" class="d-inline">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@schedule.Id" /><input type="hidden" name="enabled" value="@(schedule.Enabled ? "false" : "true")" /><button type="submit" class="btn btn-sm btn-outline-secondary" disabled="@(!canSendReports)">@(schedule.Enabled ? "Pause" : "Resume")</button></form>
+                <form asp-controller="MigrationReportEmail" asp-action="Remove" method="post" class="d-inline" onsubmit="return confirm('Remove this email schedule?');">@Html.AntiForgeryToken()<input type="hidden" name="id" value="@schedule.Id" /><button type="submit" class="btn btn-sm btn-outline-danger" disabled="@(!canSendReports)">Remove</button></form>
               </td>
             </tr>
           }

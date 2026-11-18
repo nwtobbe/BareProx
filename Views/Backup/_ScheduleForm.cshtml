@@ -1,0 +1,394 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model BareProx.Models.CreateScheduleRequest
+@using System.Text.Json
+@using System.Linq
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@inject BareProx.Services.IAppTimeZoneService AppTimeZone
+@{
+    var isEdit = ViewData["ScheduleIsEdit"] is true;
+    var canManage = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.BackupManage)).Succeeded;
+    var timeZone = AppTimeZone.AppTimeZone.Id;
+    if (TimeZoneInfo.TryConvertWindowsIdToIanaId(timeZone, out var ianaTimeZone)) timeZone = ianaTimeZone;
+    var type = Model.SingleSchedule?.Type is "Hourly" or "Daily" or "Weekly" ? Model.SingleSchedule.Type : "Daily";
+    var weekdays = new[] { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+    var initialDays = Model.SingleSchedule?.DaysOfWeek ?? new List<string>();
+    var activeDay = weekdays.FirstOrDefault(day => initialDays.Contains(day, StringComparer.OrdinalIgnoreCase)) ?? "Mon";
+    // Historic Weekly entries may contain multiple weekdays (or none, which
+    // the scheduler interprets as every day). Show all existing choices:
+    // never silently narrow them to Monday/the first checked day on Edit.
+    var legacyMultiWeek = isEdit && type == "Weekly" && initialDays.Count != 1;
+    var emailConfigured = Model.EmailConfigured;
+    var initiallyLockable = !string.IsNullOrWhiteSpace(Model.StorageName) &&
+        Model.VolumeMeta.TryGetValue(Model.StorageName, out var initialVolume) &&
+        initialVolume.SnapshotLockingEnabled;
+    var initiallyReplicable = !string.IsNullOrWhiteSpace(Model.StorageName) &&
+        Model.ReplicableVolumes.Contains(Model.StorageName, StringComparer.OrdinalIgnoreCase);
+    var payload = new {
+        timeZone,
+        volumes = Model.VolumeMeta,
+        replicable = Model.ReplicableVolumes,
+        vms = Model.VmsByStorage.ToDictionary(
+            item => item.Key,
+            item => item.Value.Select(vm => new { value = vm.Value, text = vm.Text, selected = vm.Selected }).ToArray()),
+        excluded = Model.ExcludedVmIds ?? new List<string>(),
+        isEdit,
+        legacyMultiWeek,
+        lastRun = ViewData["LastRunAtUtc"] as string,
+        lastStatus = ViewData["LastRunStatus"] as string
+    };
+}
+<div class="backup-schedule-page">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+        <h1 class="mb-0">@(isEdit ? "Edit backup schedule" : "Create backup schedule")</h1>
+        <a asp-controller="Backup" asp-action="Backup" class="btn btn-outline-secondary">Back to schedules</a>
+    </div>
+    <div class="row g-4 align-items-start">
+        <div class="col-12 col-lg-8">
+            <form asp-controller="Backup" asp-action="@(isEdit ? "EditSchedule" : "CreateSchedule")"
+                  asp-route-id="@(isEdit ? Model.Id.ToString() : null)"
+                  id="backupScheduleForm" method="post" class="needs-validation" novalidate>
+                @if (isEdit) { <input asp-for="Id" type="hidden" /> }
+                <input asp-for="ClusterId" type="hidden" id="ClusterId" />
+                <input asp-for="ControllerId" type="hidden" id="ControllerId" />
+                <input asp-for="SelectedNetappVolumeId" type="hidden" id="SelectedNetappVolumeId" />
+                <input asp-for="VolumeUuid" type="hidden" id="VolumeUuid" />
+                <input asp-for="SingleSchedule.Label" type="hidden" id="snapmirrorLabel" />
+                <div id="scheduleValidationSummary" class="alert alert-danger d-none" role="alert" tabindex="-1"></div>
+                <div asp-validation-summary="All" class="text-danger mb-3"></div>
+
+                <fieldset class="card backup-schedule-section mb-3" id="section-general">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">1</span> General</legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0">Identify the schedule and choose whether it can run.</p>
+                        <div class="mb-3">
+                            <label asp-for="Name" class="form-label">Schedule name <span class="text-danger">*</span></label>
+                            <input asp-for="Name" class="form-control field-md" maxlength="20" pattern="[A-Za-z0-9_-]+" required aria-describedby="nameError nameServerError nameCounter" />
+                            <div id="nameCounter" class="form-text" aria-live="off">0/20</div>
+                            <div id="nameError" class="invalid-feedback d-none">Use 1–20 letters, digits, underscores or hyphens.</div>
+                            <span asp-validation-for="Name" id="nameServerError" class="text-danger small d-block"></span>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input asp-for="IsEnabled" class="form-check-input" type="checkbox" id="IsEnabled" />
+                            <label class="form-check-label" for="IsEnabled"><span id="enabledCaption">@(Model.IsEnabled ? "Active" : "Paused")</span></label>
+                            <div class="form-text">Paused schedules are saved but will not start automatically.</div>
+                        </div>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3" id="section-source">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">2</span> Source</legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0">Choose the Proxmox datastore backed by a selected NetApp volume.</p>
+                        <label for="StorageName" class="form-label">Storage <span class="text-danger">*</span></label>
+                        <select asp-for="StorageName" asp-items="Model.StorageOptions" class="form-select field-md" id="StorageName"
+                                disabled="@isEdit" required aria-describedby="storageError storageServerError">
+                            <option value="">Select storage</option>
+                        </select>
+                        @if (isEdit) { <input type="hidden" name="StorageName" value="@Model.StorageName" /> }
+                        <div id="storageError" class="invalid-feedback d-none">Select a storage.</div>
+                        <span asp-validation-for="StorageName" id="storageServerError" class="text-danger small d-block"></span>
+                        <dl class="row small mt-3 mb-0 backup-source-details">
+                            <dt class="col-sm-4">Cluster</dt><dd class="col-sm-8" id="sourceCluster">—</dd>
+                            <dt class="col-sm-4">NetApp controller</dt><dd class="col-sm-8" id="sourceController">—</dd>
+                            <dt class="col-sm-4">Volume</dt><dd class="col-sm-8" id="sourceVolume">—</dd>
+                            <dt class="col-sm-4">Capabilities</dt><dd class="col-sm-8" id="sourceCapabilities">—</dd>
+                        </dl>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3" id="section-type">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">3</span> Backup type</legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0">Choose the snapshot method; Proxmox options need a guest action.</p>
+                        <div class="row g-2">
+                            <div class="col-12 col-md-6">
+                                <input type="radio" class="btn-check" name="IsApplicationAware" id="ccRadio" value="false"
+                                       checked="@(!Model.IsApplicationAware)" autocomplete="off" />
+                                <label for="ccRadio" class="backup-choice-card">
+                                    <strong>Crash-consistent</strong><span>NetApp snapshot only. Fastest option.</span>
+                                </label>
+                            </div>
+                            <div class="col-12 col-md-6">
+                                <input type="radio" class="btn-check" name="IsApplicationAware" id="aaRadio" value="true"
+                                       checked="@Model.IsApplicationAware" autocomplete="off" />
+                                <label for="aaRadio" class="backup-choice-card">
+                                    <strong>With Proxmox options</strong><span>Prepare the VM before taking a NetApp snapshot.</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div id="appAwareOptions" class="mt-3 d-none">
+                            <div class="form-check form-switch mb-3">
+                                <input asp-for="EnableIoFreeze" class="form-check-input" type="checkbox" id="EnableIoFreeze" aria-describedby="appAwareError appAwareServerError" />
+                                <label for="EnableIoFreeze" class="form-check-label">Freeze guest I/O</label>
+                                <div class="form-text">Temporarily quiesce guest filesystems using Proxmox guest support.</div>
+                            </div>
+                            <div class="form-check form-switch mb-3">
+                                <input asp-for="UseProxmoxSnapshot" class="form-check-input" type="checkbox" id="UseProxmoxSnapshot" aria-describedby="appAwareError appAwareServerError" />
+                                <label for="UseProxmoxSnapshot" class="form-check-label">Create Proxmox VM snapshot first</label>
+                                <div class="form-text">Prepare a Proxmox snapshot before the NetApp backup. Cannot be combined with I/O freeze.</div>
+                            </div>
+                            <div id="proxmoxSnapshotOptions" class="form-check form-switch mb-2 d-none">
+                                <input asp-for="WithMemory" class="form-check-input" type="checkbox" id="WithMemory" />
+                                <label for="WithMemory" class="form-check-label">Include RAM</label>
+                                <div class="form-text">Include VM memory in the Proxmox snapshot when supported.</div>
+                            </div>
+                            <div id="appAwareError" class="invalid-feedback d-none">Choose either I/O freeze or a Proxmox VM snapshot.</div>
+                            <span asp-validation-for="EnableIoFreeze" id="appAwareServerError" class="text-danger small d-block"></span>
+                        </div>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3" id="section-when">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">4</span> When</legend>
+                    <div class="card-body">
+                        <div class="btn-group backup-segmented mb-3" role="group" aria-label="Schedule frequency">
+                            @foreach (var option in new[] { "Hourly", "Daily", "Weekly" })
+                            {
+                                var optionId = "frequency" + option;
+                                <input type="radio" class="btn-check" name="SingleSchedule.Type" id="@optionId" value="@option"
+                                       checked="@(type == option)" autocomplete="off" />
+                                <label class="btn btn-outline-secondary" for="@optionId">@option</label>
+                            }
+                        </div>
+                        <span asp-validation-for="SingleSchedule.Type" class="text-danger small d-block"></span>
+                        <div id="scheduleWeekdays" class="mb-3">
+                            <span class="form-label d-block" id="weekdaySelectorLabel">@(type == "Weekly" ? "Run once a week on" : "Run on these weekdays")</span>
+                            <div id="scheduleDays" class="d-flex flex-wrap gap-1" role="group" tabindex="-1" aria-labelledby="weekdaySelectorLabel" aria-describedby="weekdaysError weekdaysServerError">
+                                @foreach (var day in weekdays)
+                                {
+                                    var dayId = "weekday" + day;
+                                    var isChecked = type == "Weekly" && !legacyMultiWeek
+                                        ? string.Equals(day, activeDay, StringComparison.OrdinalIgnoreCase)
+                                        : initialDays.Count == 0 || initialDays.Contains(day, StringComparer.OrdinalIgnoreCase);
+                                    <input type="@(type == "Weekly" && !legacyMultiWeek ? "radio" : "checkbox")" class="btn-check" name="SingleSchedule.DaysOfWeek"
+                                           id="@dayId" value="@day" checked="@isChecked" autocomplete="off" />
+                                    <label for="@dayId" class="btn btn-outline-secondary btn-sm">@day</label>
+                                }
+                            </div>
+                            <div class="form-text" id="weekdayHint">@(type == "Weekly" ? "Choose one day." : "Choose one or more days.")</div>
+                            <div id="legacyWeeklyNote" class="alert alert-warning py-2 px-3 mt-2 d-none" role="status">
+                                This older Weekly schedule uses several days. To keep them, change the frequency to Daily;
+                                otherwise select exactly one day. Saving as Weekly requires one day.
+                            </div>
+                            <div id="weekdaysError" class="invalid-feedback d-none">Choose at least one day.</div>
+                            <span asp-validation-for="SingleSchedule.DaysOfWeek" id="weekdaysServerError" class="text-danger small d-block"></span>
+                        </div>
+                        <div id="hourlySchedule" class="schedule-when-panel @(type == "Hourly" ? "" : "d-none")">
+                            <div class="d-flex flex-wrap align-items-end gap-2">
+                                <div><label class="form-label" for="StartHour">Every hour from</label>
+                                    <select asp-for="SingleSchedule.StartHour" id="StartHour" class="form-select field-xs" disabled="@(type != "Hourly")">
+                                        @for (var hour = 0; hour < 24; hour++)
+                                        {
+                                            <option value="@hour">@($"{hour:00}:00")</option>
+                                        }
+                                    </select>
+                                </div>
+                                <div><label class="form-label" for="EndHour">To</label>
+                                    <select asp-for="SingleSchedule.EndHour" id="EndHour" class="form-select field-xs" disabled="@(type != "Hourly")" aria-describedby="hourRangeError hourRangeServerError">
+                                        @for (var hour = 0; hour < 24; hour++)
+                                        {
+                                            <option value="@hour">@($"{hour:00}:00")</option>
+                                        }
+                                    </select>
+                                </div>
+                            </div>
+                            <div id="hourRangeError" class="invalid-feedback d-none">End hour must not be earlier than start hour.</div>
+                            <span asp-validation-for="SingleSchedule.EndHour" id="hourRangeServerError" class="text-danger small d-block"></span>
+                        </div>
+                        <div id="dailySchedule" class="schedule-when-panel @(type == "Daily" ? "" : "d-none")">
+                            <label for="dailyTime" class="form-label">At</label>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <input asp-for="SingleSchedule.Time" type="time" id="dailyTime" class="form-control field-sm"
+                                       disabled="@(type != "Daily")" required aria-describedby="dailyTimeError dailyTimeServerError" />
+                            </div>
+                            <div id="dailyTimeError" class="invalid-feedback d-none">Choose a time.</div>
+                            <span asp-validation-for="SingleSchedule.Time" id="dailyTimeServerError" class="text-danger small d-block"></span>
+                        </div>
+                        <div id="weeklySchedule" class="schedule-when-panel @(type == "Weekly" ? "" : "d-none")">
+                            <label class="form-label" for="weeklyTime">At</label>
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <input asp-for="SingleSchedule.Time" type="time" id="weeklyTime" class="form-control field-sm"
+                                       disabled="@(type != "Weekly")" required aria-describedby="weeklyTimeError weeklyTimeServerError" />
+                            </div>
+                            <div id="weeklyTimeError" class="invalid-feedback d-none">Choose a time.</div>
+                            <span asp-validation-for="SingleSchedule.Time" id="weeklyTimeServerError" class="text-danger small d-block"></span>
+                        </div>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3" id="section-retention">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">5</span> Retention &amp; protection</legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0">Set how long backups are kept, and optionally protect snapshots against deletion.</p>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                            <label for="RetentionCount" class="form-label mb-0">Keep backups for</label>
+                            <input asp-for="SingleSchedule.RetentionCount" type="number" id="RetentionCount"
+                                   class="form-control field-xs" min="1" max="256" required aria-describedby="retentionError retentionCountServerError" />
+                            <select asp-for="SingleSchedule.RetentionUnit" id="RetentionUnit" class="form-select field-sm" aria-describedby="retentionError retentionUnitServerError">
+                                <option value="Hours">hours</option>
+                                <option value="Days">days</option>
+                                <option value="Weeks">weeks</option>
+                            </select>
+                        </div>
+                        <div id="retentionError" class="invalid-feedback d-none">Enter a retention period from 1 to 256 using hours, days or weeks.</div>
+                        <span asp-validation-for="SingleSchedule.RetentionCount" id="retentionCountServerError" class="text-danger small d-block"></span>
+                        <span asp-validation-for="SingleSchedule.RetentionUnit" id="retentionUnitServerError" class="text-danger small d-block"></span>
+                        <div id="lockingToggle" class="form-check form-switch mb-2 @(!initiallyLockable ? "d-none" : "")">
+                            <input asp-for="EnableLocking" class="form-check-input" type="checkbox" id="EnableLocking" />
+                            <label class="form-check-label" for="EnableLocking">Lock snapshots</label>
+                            <div class="form-text" id="lockingSupportHint">Available if the selected volume supports snapshot locking.</div>
+                            <span asp-validation-for="EnableLocking" class="text-danger small d-block"></span>
+                        </div>
+                        <div id="lockingRetention" class="ms-4 @(!initiallyLockable || !Model.EnableLocking ? "d-none" : "")">
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                            <label class="form-label mb-0" for="LockRetentionCount">Lock for</label>
+                            <input asp-for="LockRetentionCount" type="number" id="LockRetentionCount"
+                                   class="form-control field-xs" min="1" aria-describedby="lockValidationError lockCountServerError" />
+                            <select asp-for="LockRetentionUnit" id="LockRetentionUnit" class="form-select field-sm" aria-describedby="lockValidationError lockUnitServerError">
+                                <option value="Hours">hours</option>
+                                <option value="Days">days</option>
+                                <option value="Weeks">weeks</option>
+                            </select>
+                            </div>
+                        </div>
+                        <div class="invalid-feedback d-none" id="lockValidationError">Lock duration must be a whole number of hours, days or weeks, less than retention and at most 30 days.</div>
+                        <span asp-validation-for="LockRetentionCount" id="lockCountServerError" class="text-danger small d-block"></span>
+                        <span asp-validation-for="LockRetentionUnit" id="lockUnitServerError" class="text-danger small d-block"></span>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3 @(!initiallyReplicable ? "d-none" : "")" id="section-replication">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">6</span> Replication</legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0">Replicate the volume backup when a supported SnapMirror relationship exists.</p>
+                        <div class="form-check form-switch">
+                            <input asp-for="ReplicateToSecondary" class="form-check-input" type="checkbox" id="ReplicateToSecondary" />
+                            <label for="ReplicateToSecondary" class="form-check-label">Replicate to secondary</label>
+                            <div class="form-text" id="replicationSupportHint">Checking the selected volume…</div>
+                        </div>
+                        <div id="secondaryRetentionDetails" class="mt-3 d-none">
+                            <h3 class="h6">Secondary volume retention</h3>
+                            <p class="small mb-2" id="secondaryRetentionTarget"></p>
+                            <p class="small mb-1" id="secondaryRetentionPolicy"></p>
+                            <p class="small mb-0" id="secondaryRetentionValues"></p>
+                            <div class="form-text">Snapshot counts per SnapMirror policy label on the destination, not the primary backup retention period.</div>
+                        </div>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3" id="section-notifications">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">@(initiallyReplicable ? 7 : 6)</span> Notifications</legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0">Choose when and where email alerts are sent for this schedule.</p>
+                        @if (!emailConfigured)
+                        {
+                            <p class="form-text">Email is unavailable until SMTP is configured in Settings.</p>
+                        }
+                        <div class="form-check form-switch mb-3">
+                            <input asp-for="NotificationsEnabled" type="checkbox" class="form-check-input" id="NotificationsEnabled"
+                                   disabled="@(!emailConfigured)" />
+                            <label for="NotificationsEnabled" class="form-check-label">Enable notifications</label>
+                        </div>
+                        <div id="notificationsBody">
+                            <label class="form-label d-block">Notify on severity</label>
+                            <div class="btn-group backup-segmented mb-2" role="group" aria-label="Notification severity">
+                                @foreach (var severity in new[] { "None", "Failure", "Warnings" })
+                                {
+                                    var id = "severity" + severity;
+                                    <input type="radio" class="btn-check" name="NotificationSeverity" id="@id" value="@severity"
+                                           checked="@(Model.NotificationSeverity == severity)" autocomplete="off" disabled="@(!emailConfigured)" />
+                                    <label class="btn btn-outline-secondary" for="@id">@severity</label>
+                                }
+                            </div>
+                            <div class="form-text mb-3">Warnings includes failures.</div>
+                            <div class="form-check form-switch mb-3">
+                                <input asp-for="NotifyOnSuccess" type="checkbox" id="NotifyOnSuccess" class="form-check-input"
+                                       disabled="@(!emailConfigured)" />
+                                <label for="NotifyOnSuccess" class="form-check-label">Also on success</label>
+                            </div>
+                            <label for="recipientEntry" class="form-label">Recipients (optional)</label>
+                            <div id="recipientChips" class="backup-recipient-chips" aria-label="Selected email recipients"></div>
+                            <input type="email" id="recipientEntry" class="form-control field-lg" autocomplete="email" aria-describedby="recipientsError recipientsServerError"
+                                   placeholder="Type email and press Enter" disabled="@(!emailConfigured)" />
+                            <input asp-for="NotificationEmails" type="hidden" id="NotificationEmails" />
+                            <div class="form-text">Press Enter or comma to add an email. Leave empty for global default recipients.</div>
+                            <div id="recipientsError" class="invalid-feedback d-none">Enter a valid email address.</div>
+                            <span asp-validation-for="NotificationEmails" id="recipientsServerError" class="text-danger small d-block"></span>
+                        </div>
+                    </div>
+                </fieldset>
+
+                <fieldset class="card backup-schedule-section mb-3 @(!Model.IsApplicationAware ? "d-none" : "")" id="section-exclusions">
+                    <legend class="card-header h6 mb-0"><span class="backup-section-number">@(initiallyReplicable ? 8 : 7)</span> Exclude VMs <span class="badge backup-exclusion-count ms-2" id="exclCount">0 of 0 excluded</span></legend>
+                    <div class="card-body">
+                        <p class="form-text mt-0" id="excludeHint">Checked VMs are skipped by Proxmox options. Exclusions are only relevant to Proxmox options.</p>
+                        <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+                            <label for="exclFilter" class="visually-hidden">Search virtual machines</label>
+                            <input type="search" id="exclFilter" class="form-control form-control-sm field-md" placeholder="Search VMs…" />
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Change visible VM exclusions">
+                                <button type="button" class="btn btn-outline-secondary" id="exclAll">Select all</button>
+                                <button type="button" class="btn btn-outline-secondary" id="exclNone">None</button>
+                                <button type="button" class="btn btn-outline-secondary" id="exclInvert">Invert</button>
+                            </div>
+                        </div>
+                        <div id="excludeList" class="backup-exclude-list" role="group" aria-label="VM exclusions"></div>
+                    </div>
+                </fieldset>
+
+                <div class="backup-schedule-actions d-flex flex-wrap align-items-center justify-content-end gap-2">
+                    <a asp-controller="Backup" asp-action="Backup" class="btn btn-outline-secondary">Cancel</a>
+                    <button type="submit" class="btn btn-primary" disabled="@(!canManage)">@(isEdit ? "Save changes" : "Create schedule")</button>
+                </div>
+            </form>
+        </div>
+        <aside class="col-12 col-lg-4" aria-label="Schedule summary">
+            <div class="card backup-schedule-summary" aria-live="polite" aria-atomic="false">
+                <div class="card-header"><h2 class="h6 mb-0">Schedule summary</h2></div>
+                <div class="card-body">
+                    <p id="summaryStatus" class="backup-schedule-state mb-1">Active</p>
+                    <p id="summaryWhen" class="fw-semibold">Choose schedule settings</p>
+                    <dl class="small mb-3">
+                        <dt>Storage</dt><dd id="summaryStorage">—</dd>
+                        <dt>Retention</dt><dd id="summaryRetention">—</dd>
+                        <dt>Protection</dt><dd id="summaryLocking">—</dd>
+                        <dt>Replication</dt><dd id="summaryReplication">—</dd>
+                        <dt id="summarySecondaryRetentionLabel" class="d-none">Secondary retention</dt><dd id="summarySecondaryRetention" class="d-none">—</dd>
+                        <dt>VMs</dt><dd id="summaryVms">—</dd>
+                        <dt>Email</dt><dd id="summaryEmail">—</dd>
+                    </dl>
+                    <h3 class="h6"><span id="summaryNextRunsTitle">Next runs</span></h3>
+                    <ol class="small ps-3 mb-2" id="summaryNextRuns"><li>Choose a time</li></ol>
+                    @if (isEdit)
+                    {
+                        <hr />
+                        <h3 class="h6">Last run</h3>
+                        <p id="summaryLastRun" class="small mb-0">No run recorded</p>
+                    }
+                </div>
+            </div>
+        </aside>
+    </div>
+    <script type="application/json" id="backupScheduleData">@Html.Raw(JsonSerializer.Serialize(payload))</script>
+</div>

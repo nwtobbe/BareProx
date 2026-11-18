@@ -1,94 +1,224 @@
-﻿@model List<BackupSchedule>
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
 
-<div class="mb-3 d-flex justify-content-between align-items-center">
-    <h4 class="mb-0">Backup Schedules</h4>
-    <a class="btn btn-sm btn-success" asp-action="CreateSchedule">Create New</a>
-</div>
-
-@if (Model != null && Model.Any())
-{
-    <style>
-        .disabled-mark {
-            font-weight: 700;
-            color: #dc3545; /* Bootstrap danger */
-        }
-        .disabled-cell {
-            text-align: center;
-            width: 110px;
-        }
-        .actions-col {
-            white-space: nowrap;
-            width: 180px;
-        }
-    </style>
-
-    <table class="table table-bordered table-striped align-middle">
-        <thead>
-            <tr>
-                <th>Name</th>
-                <th>Storage</th>
-                <th class="disabled-cell">Disabled</th>
-                <th>Frequency</th>
-                <th>Schedule</th>
-                <th>Time</th>
-                <th>Last Run</th>
-                <th class="actions-col">Actions</th>
-            </tr>
-        </thead>
-        <tbody>
-        @foreach (var schedule in Model)
-        {
-            <tr>
-                <td>@schedule.Name</td>
-                <td>@schedule.StorageName</td>
-
-                <!-- Disabled column: red checkmark when IsEnabled == false -->
-                <td class="disabled-cell">
-                    @if (!schedule.IsEnabled)
-                    {
-                        <span class="disabled-mark" title="This schedule is disabled" aria-label="Disabled">✓</span>
-                    }
-                    else
-                    {
-                        <span class="text-muted" aria-hidden="true">—</span>
-                    }
-                </td>
-
-                <td>@schedule.Frequency</td>
-                <td>@schedule.Schedule</td>
-                <td>
-                    @(schedule.TimeOfDay.HasValue
-                        ? schedule.TimeOfDay.Value.ToString(@"hh\:mm")
-                        : "-")
-                </td>
-                <td>
-                    @(schedule.LastRun?.ToString("yyyy-MM-dd HH:mm") ?? "Never")
-                </td>
-                <td class="actions-col">
-                    <a class="btn btn-sm btn-primary"
-                       asp-action="EditSchedule"
-                       asp-route-id="@schedule.Id">
-                        Edit
-                    </a>
-
-                        <form asp-action="DeleteSchedule"
-                              asp-route-id="@schedule.Id"
-                              method="post"
-                              class="d-inline">
-                            @Html.AntiForgeryToken()
-                            <button type="submit"
-                                    class="btn btn-sm btn-danger"
-                                    onclick="return confirm('Delete schedule &quot;@schedule.Name&quot;?\n\nThis will remove the schedule but not existing backups. This action cannot be undone.');">
-                                Delete
-                            </button>
-                        </form>
-                </td>
-            </tr>
-        }
-        </tbody>
-    </table>
+@model BareProx.Models.BackupDashboardViewModel
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    var canManage = (await Authorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.BackupManage)).Succeeded;
+    var canRun = (await Authorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.BackupRun)).Succeeded;
 }
-else
+<section class="card backup-dashboard-schedules" aria-labelledby="backupSchedulesTitle">
+    <div class="card-header backup-dashboard-toolbar d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <div>
+            <h2 id="backupSchedulesTitle" class="h5 mb-1">Schedules</h2>
+            <p class="backup-dashboard-muted small mb-0">@Model.Schedules.Count configured schedules</p>
+        </div>
+        @if (Model.Schedules.Count > 0)
+        {
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <label for="backupScheduleSearch" class="visually-hidden">Search schedules</label>
+                <input id="backupScheduleSearch" type="search" class="form-control form-control-sm backup-dashboard-search"
+                       placeholder="Search schedules" autocomplete="off" />
+                <div class="btn-group btn-group-sm backup-dashboard-filters" role="group" aria-label="Filter schedules">
+                    <button type="button" class="btn btn-outline-secondary active" data-schedule-filter="all" aria-pressed="true">All</button>
+                    <button type="button" class="btn btn-outline-secondary" data-schedule-filter="active" aria-pressed="false">Active</button>
+                    <button type="button" class="btn btn-outline-secondary" data-schedule-filter="paused" aria-pressed="false">Paused</button>
+                    <button type="button" class="btn btn-outline-secondary" data-schedule-filter="attention" aria-pressed="false">Needs attention (@Model.NeedsAttentionCount)</button>
+                </div>
+            </div>
+        }
+    </div>
+    @if (Model.Schedules.Count == 0)
+    {
+        <div class="card-body backup-dashboard-empty text-center">
+            <h3 class="h5">No backup schedules yet</h3>
+            <p class="backup-dashboard-muted">Create a schedule to protect VMs automatically with NetApp snapshots.</p>
+            @if (canManage)
+            {
+                <a asp-controller="Backup" asp-action="CreateSchedule" class="btn btn-primary">Create schedule</a>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="table-responsive backup-dashboard-table-scroll">
+            <table class="table table-hover align-middle mb-0 backup-dashboard-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Schedule</th>
+                        <th scope="col">When</th>
+                        <th scope="col">Last run</th>
+                        <th scope="col">Keeps</th>
+                        <th scope="col">Replication</th>
+                        <th scope="col" class="backup-dashboard-actions">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="backupSchedulesRows">
+                    @foreach (var row in Model.Schedules)
+                    {
+                        var schedule = row.Schedule;
+                        var state = schedule.IsEnabled ? "active" : "paused";
+                        var relativeClass = row.LastStatus switch
+                        {
+                            "Succeeded" => "is-success",
+                            "Warnings" => "is-warning",
+                            "Failed" => "is-failed",
+                            "Running" => "is-running",
+                            _ => "is-neutral"
+                        };
+                        <tr class="backup-dashboard-row @(schedule.IsEnabled ? "" : "is-paused")"
+                            data-schedule-state="@state" data-schedule-attention="@row.NeedsAttention.ToString().ToLowerInvariant()">
+                            <td>
+                                <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                                    <span class="backup-dashboard-pill @(schedule.IsEnabled ? "is-active" : "is-paused")">
+                                        @(schedule.IsEnabled ? "Active" : "Paused")
+                                    </span>
+                                    <a class="backup-dashboard-name" asp-controller="Backup" asp-action="EditSchedule"
+                                       asp-route-id="@schedule.Id">@schedule.Name</a>
+                                </div>
+                                <div class="backup-dashboard-muted small">
+                                    @schedule.StorageName · @(Model.InventoryAvailable ? $"{row.VmCount} VMs" : "VM count unavailable")
+                                </div>
+                                @if (schedule.IsApplicationAware && schedule.EnableIoFreeze)
+                                {
+                                    <span class="backup-dashboard-tag mt-1">I/O freeze</span>
+                                }
+                                else if (schedule.IsApplicationAware && schedule.UseProxmoxSnapshot)
+                                {
+                                    <span class="backup-dashboard-tag mt-1">Proxmox snapshot</span>
+                                }
+                            </td>
+                            <td>
+                                <div class="fw-medium">@row.When</div>
+                                <div class="backup-dashboard-muted small mt-1">
+                                    @if (!schedule.IsEnabled) { <span class="backup-dashboard-warning">Paused</span> }
+                                    else if (row.NextRunLocal.HasValue)
+                                    {
+                                        <span>Next: @row.NextRunLocal.Value.ToString("ddd d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture)</span>
+                                    }
+                                    else { <span>Next run unavailable</span> }
+                                </div>
+                            </td>
+                            <td>
+                                <span class="backup-dashboard-pill @relativeClass">
+                                    @(row.LastStatus == "Succeeded" ? "✓ " : row.LastStatus == "Warnings" ? "▲ " : row.LastStatus == "Failed" ? "✕ " : "")@row.LastStatus
+                                </span>
+                                @if (row.LastStartedLocal.HasValue)
+                                {
+                                    <div class="backup-dashboard-muted small mt-1">@row.LastStartedLocal.Value.ToString("ddd d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture)</div>
+                                    @if (row.LastDuration.HasValue)
+                                    {
+                                        <div class="backup-dashboard-muted small">Duration: @($"{(int)row.LastDuration.Value.TotalMinutes}m {row.LastDuration.Value.Seconds}s")</div>
+                                    }
+                                }
+                            </td>
+                            <td>
+                                <div>@schedule.RetentionCount @schedule.RetentionUnit.ToLowerInvariant()</div>
+                                <div class="backup-dashboard-muted small">
+                                    @(schedule.EnableLocking
+                                        ? $"Locked {schedule.LockRetentionCount} {schedule.LockRetentionUnit?.ToLowerInvariant()}"
+                                        : "Not locked")
+                                </div>
+                            </td>
+                            <td>
+                                @if (schedule.ReplicateToSecondary)
+                                {
+                                    <span class="backup-dashboard-replication">→ @row.ReplicationTarget</span>
+                                }
+                                else { <span class="backup-dashboard-muted">Off</span> }
+                            </td>
+                            <td class="backup-dashboard-actions">
+                                <div class="d-flex align-items-center gap-2">
+                                    @if (canManage || canRun)
+                                    {
+                                        <div class="dropdown">
+                                            <button type="button" class="btn btn-sm btn-outline-secondary dropdown-toggle backup-dashboard-more"
+                                                    data-bs-toggle="dropdown" data-bs-display="dynamic" aria-expanded="false"
+                                                    aria-label="More actions for @schedule.Name">⋯</button>
+                                            <div class="dropdown-menu dropdown-menu-end">
+                                                @if (canRun)
+                                                {
+                                                    <form asp-controller="Backup" asp-action="RunScheduleNow"
+                                                          asp-route-id="@schedule.Id" method="post">
+                                                        <button type="submit" class="dropdown-item">Run now</button>
+                                                    </form>
+                                                }
+                                                @if (canManage)
+                                                {
+                                                    <form asp-controller="Backup" asp-action="ToggleScheduleState"
+                                                          asp-route-id="@schedule.Id" method="post">
+                                                        <button type="submit" class="dropdown-item">@(schedule.IsEnabled ? "Pause" : "Resume")</button>
+                                                    </form>
+                                                    <div class="dropdown-divider"></div>
+                                                    <button type="button" class="dropdown-item backup-dashboard-delete"
+                                                            data-schedule-id="@schedule.Id" data-schedule-name="@schedule.Name"
+                                                            data-bs-toggle="modal" data-bs-target="#deleteBackupScheduleModal">
+                                                        Delete…
+                                                    </button>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <div id="backupScheduleNoMatches" class="card-body backup-dashboard-muted text-center d-none" role="status">
+            No schedules match the current search or filter.
+        </div>
+        <div class="card-footer backup-dashboard-muted small">
+            Showing <span id="backupSchedulesVisible">@Model.Schedules.Count</span> of @Model.Schedules.Count schedules
+        </div>
+    }
+</section>
+
+@if (canManage && Model.Schedules.Count > 0)
 {
-    <p class="text-muted">No backup schedules created.</p>
+    <div class="modal fade" id="deleteBackupScheduleModal" tabindex="-1"
+         aria-labelledby="deleteBackupScheduleTitle" aria-describedby="deleteBackupScheduleDescription" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h2 class="modal-title h5" id="deleteBackupScheduleTitle">Delete schedule?</h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body" id="deleteBackupScheduleDescription">
+                    The schedule stops running. Its existing snapshots stay on NetApp and are still listed under Restore.
+                    This can’t be undone.
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Keep schedule</button>
+                    <form asp-controller="Backup" asp-action="DeleteSchedule" method="post">
+                        <input type="hidden" id="deleteBackupScheduleId" name="id" />
+                        <button type="submit" class="btn btn-outline-danger">Delete schedule</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
 }

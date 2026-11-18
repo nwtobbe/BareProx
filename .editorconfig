@@ -1,0 +1,5 @@
+# EF Core migrations are generated and their class names are part of the
+# migration history, so the lower-case names are kept and CS8981 is silenced
+# for them only.
+[Data/Migrations/**.cs]
+dotnet_diagnostic.CS8981.severity = none

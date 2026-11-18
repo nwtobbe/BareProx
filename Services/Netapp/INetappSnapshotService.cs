@@ -26,8 +26,11 @@ namespace BareProx.Services
     {
         // Optional migrationVmId is deliberately after CancellationToken to preserve
         // existing positional callers. Null keeps all existing snapshot names unchanged.
-        Task<SnapshotResult> CreateSnapshotAsync(int controllerId, string storageName, string snapmirrorLabel, bool snapLocking = false, int? lockRetentionCount = null, string? lockRetentionUnit = null, string? volumeUuid = null, string? svmName = null, CancellationToken ct = default, int? migrationVmId = null);
-        Task<List<string>> GetSnapshotsAsync(int controllerId, string volumeName, CancellationToken ct = default);
+        Task<SnapshotResult> CreateSnapshotAsync(int controllerId, string storageName, string snapmirrorLabel, bool snapLocking = false, int? lockRetentionCount = null, string? lockRetentionUnit = null, string? volumeUuid = null, string? svmName = null, CancellationToken ct = default, int? migrationVmId = null, bool verifyBackupCloneReadiness = false);
+        Task<string> WaitForBackupSnapshotReadyAsync(int controllerId, string volumeName, string? volumeUuid, string? svmName,
+            TimeSpan maximumWait, Func<CancellationToken, Task> checkCancelled, Func<int, CancellationToken, Task> reportWaiting, CancellationToken ct);
+        Task RequireBackupSnapshotReadyAsync(int controllerId, string volumeUuid, CancellationToken ct);
+        Task<List<string>> GetSnapshotsAsync(int controllerId, string volumeName, CancellationToken ct = default, bool requireExactVolume = false);
         Task<DeleteSnapshotResult> DeleteSnapshotAsync(int controllerId, string volumeName, string snapshotName, CancellationToken ct = default);
     }
 }

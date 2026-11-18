@@ -1,0 +1,90 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@page
+@using BareProx.Services.Security
+@model EnableAuthenticatorModel
+@{
+    var enrollmentPending = TwoFactorEnrollment.IsPending(HttpContext);
+    ViewData["Title"] = "Set up an authenticator app";
+    ViewData["ActivePage"] = ManageNavPages.TwoFactorAuthentication;
+}
+
+@if (enrollmentPending)
+{
+    <p>Your administrator requires two-factor authentication. Set up an authenticator app to finish signing in.</p>
+}
+else
+{
+    <h3>@ViewData["Title"]</h3>
+}
+@if (TempData["StatusMessage"] is string message)
+{
+    <p class="alert alert-info" role="status">@message</p>
+}
+<div asp-validation-summary="ModelOnly" class="text-danger" role="alert"></div>
+
+@if (!Model.Confirming)
+{
+    <form method="post" asp-page-handler="Start">
+        @if (!Model.PasswordAlreadyVerified)
+        {
+            <p>Confirm your password to show a QR code and setup key.</p>
+            <div class="mb-3">
+                <label asp-for="Password" class="form-label">Current password</label>
+                <input asp-for="Password" type="password" class="form-control" autocomplete="current-password" autofocus required />
+                <span asp-validation-for="Password" class="text-danger"></span>
+            </div>
+        }
+        <button type="submit" class="btn btn-primary" autofocus="@Model.PasswordAlreadyVerified">Show QR code</button>
+    </form>
+}
+else
+{
+    @if (Model.QrCodeImage is { } qrCode && Model.SharedKey is { } key)
+    {
+        <p>Scan the QR code with your authenticator app.</p>
+        <img src="@qrCode" class="img-fluid d-block mb-3" alt="BareProx authenticator setup QR code" />
+        <details class="mb-3">
+            <summary>Enter the setup key manually</summary>
+            <p class="mt-2 mb-1">Add a time-based account named BareProx with this key.</p>
+            <p><kbd>@key</kbd></p>
+        </details>
+    }
+
+    <p>Enter the six-digit code from your authenticator app to verify setup and enable 2FA.</p>
+
+    <form method="post" asp-page-handler="Confirm">
+        <div class="mb-3">
+            <label asp-for="Code" class="form-label">Authenticator code</label>
+            <input asp-for="Code" class="form-control" inputmode="numeric" autocomplete="one-time-code"
+                   maxlength="7" autofocus required />
+            <span asp-validation-for="Code" class="text-danger"></span>
+        </div>
+        <button type="submit" class="btn btn-primary">Verify and enable 2FA</button>
+        <a asp-page="./EnableAuthenticator" class="btn btn-outline-secondary">Start over</a>
+    </form>
+}
+
+@if (!enrollmentPending)
+{
+    <a asp-page="./TwoFactorAuthentication" class="d-inline-block mt-3">Back to two-factor authentication</a>
+}

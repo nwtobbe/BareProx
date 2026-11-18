@@ -1,135 +1,106 @@
 /*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
  * Copyright (C) 2025-2026 Tobias Modig
- * Licensed under GNU AGPL version 3.
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Net.Http;
-using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
+
 using BareProx.Data;
-using BareProx.Services.Proxmox.Ops;
+using BareProx.Services.Proxmox;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 
-namespace BareProx.Controllers
+namespace BareProx.Controllers;
+
+[Authorize]
+[Route("Home/Datastores")]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public sealed class HomeDatastoresController(
+    ProxmoxDatastoreUsageCache cache, IQueryDbFactory queryFactory, IDbFactory dbFactory) : Controller
 {
-    [Route("Home/Datastores")]
-    public sealed class HomeDatastoresController : Controller
+    [HttpGet]
+    public async Task<IActionResult> Get(CancellationToken ct)
     {
-        private readonly ApplicationDbContext _db;
-        private readonly IQueryDbFactory _qdbf;
-        private readonly IProxmoxOpsService _ops;
-        private readonly ILogger<HomeDatastoresController> _logger;
-
-        public HomeDatastoresController(ApplicationDbContext db, IQueryDbFactory qdbf, IProxmoxOpsService ops,
-            ILogger<HomeDatastoresController> logger)
+        // Browser navigation never starts Proxmox HTTP requests.
+        if (ct.IsCancellationRequested) return StatusCode(499);
+        var sample = cache.Current;
+        var reading = sample?.Result;
+        var warnings = reading?.Warnings.ToList() ?? new List<string>
         {
-            _db = db;
-            _qdbf = qdbf;
-            _ops = ops;
-            _logger = logger;
-        }
-
-        [HttpGet]
-        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-        public async Task<IActionResult> Get(CancellationToken ct)
+            "Waiting for background datastore collection."
+        };
+        if (sample is not null && DateTimeOffset.UtcNow - sample.SampledAtUtc > TimeSpan.FromMinutes(5))
+            warnings.Add("Datastore usage sample is stale; background collection has not refreshed it.");
+        return Ok(new
         {
-            var clusters = await _db.ProxmoxClusters.AsNoTracking()
-                .Include(c => c.Hosts).ToListAsync(ct);
-            // InventoryStorages is the authoritative database shortlist. It is maintained
-            // by BareProx inventory collection from cluster resources and contains only
-            // NFS datastores capable of holding VM disks. Query it before contacting nodes.
-            await using var qdb = await _qdbf.CreateAsync(ct);
-            var inventoried = await qdb.InventoryStorages.AsNoTracking()
-                .Where(s => s.Type == "nfs" && s.Shared && s.IsImageCapable && s.LastScanStatus == "ok")
-                .Select(s => new { s.ClusterId, s.StorageId })
-                .ToListAsync(ct);
-            var allowed = inventoried
-                .GroupBy(s => s.ClusterId)
-                .ToDictionary(g => g.Key, g => g.Select(s => s.StorageId)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase));
-
-            var result = new List<StorageUsage>();
-            var warnings = new List<string>();
-
-            // Bound simultaneous Proxmox queries so a large cluster cannot exhaust connections.
-            using var limit = new SemaphoreSlim(8);
-            var requests = clusters.Where(cluster => allowed.ContainsKey(cluster.Id))
-                .SelectMany(cluster => cluster.Hosts.Select(async host =>
+            storages = (reading?.Storages ?? Array.Empty<DatastoreUsage>()).Select(s => new
             {
-                await limit.WaitAsync(ct);
-                try
-                {
-                    var node = string.IsNullOrWhiteSpace(host.Hostname) ? host.HostAddress : host.Hostname;
-                    if (string.IsNullOrWhiteSpace(node) || string.IsNullOrWhiteSpace(host.HostAddress)) return;
-                    var url = $"https://{host.HostAddress}:8006/api2/json/nodes/{Uri.EscapeDataString(node)}/storage";
-                    using var response = await _ops.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, ct);
-                    response.EnsureSuccessStatusCode();
-                    using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-                    if (!json.RootElement.TryGetProperty("data", out var array) || array.ValueKind != JsonValueKind.Array)
-                        return;
-                    var rows = new List<StorageUsage>();
-                    foreach (var item in array.EnumerateArray())
-                    {
-                        // /nodes/{node}/storage: active=1 means mounted/available on this node.
-                        if (!GetFlag(item, "active") || !GetFlag(item, "shared") ||
-                            !string.Equals(GetText(item, "type"), "nfs", StringComparison.OrdinalIgnoreCase)) continue;
-                        var storage = GetText(item, "storage");
-                        var total = GetBytes(item, "total");
-                        var used = GetBytes(item, "used");
-                        if (string.IsNullOrWhiteSpace(storage) ||
-                            !allowed[cluster.Id].Contains(storage) || total <= 0 || used < 0) continue;
-                        rows.Add(new StorageUsage(cluster.Id, cluster.Name, node, storage,
-                            GetText(item, "type"), GetFlag(item, "shared"), used, total));
-                    }
-                    lock (result) result.AddRange(rows);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Could not retrieve datastore usage for cluster {ClusterId}, host {Host}",
-                        cluster.Id, host.HostAddress);
-                    lock (warnings) warnings.Add($"{cluster.Name}: some nodes could not be queried");
-                }
-                finally { limit.Release(); }
-            })).ToArray();
-            await Task.WhenAll(requests);
+                s.ClusterId,
+                s.Storage,
+                s.UsedBytes,
+                s.TotalBytes,
+                s.Unavailable,
+                cluster = s.ClusterName,
+                node = "Shared",
+                type = "nfs",
+                percentUsed = s.UsedBytes is long used && s.TotalBytes is long total
+                    ? Math.Round(100.0 * used / total, 1) : (double?)null
+            }),
+            warnings,
+            sampledAtUtc = sample?.SampledAtUtc
+        });
+    }
 
-            // Only database-inventoried, currently mounted shared NFS storage is collected.
-            // Deduplicate each datastore
-            // across nodes within its cluster to avoid duplicate capacity bars.
-            var deduped = result
-                .GroupBy(x => (x.ClusterId, x.Storage, Node: x.Shared ? "" : x.Node))
-                .Select(g => g.OrderByDescending(x => x.TotalBytes).First())
-                .OrderBy(x => x.ClusterName).ThenBy(x => x.Storage).ThenBy(x => x.Node)
-                .Select(x => new {
-                    cluster = x.ClusterName, node = x.Shared ? "Shared" : x.Node,
-                    storage = x.Storage, type = x.Type,
-                    usedBytes = x.UsedBytes, totalBytes = x.TotalBytes,
-                    percentUsed = Math.Round(100.0 * x.UsedBytes / x.TotalBytes, 1)
-                })
-                .ToList();
-            return Ok(new { storages = deduped, warnings = warnings.Distinct().ToArray() });
-        }
+    [HttpGet("History")]
+    public async Task<IActionResult> History(int clusterId, string? storage, string? period, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested) return StatusCode(499);
+        // User-initiated history switches abort prior reads. Avoid surfacing
+        // first-chance EF cancellation from a read-only query on navigation.
+        var readToken = CancellationToken.None;
+        var resolution = period switch
+        {
+            "hour" => DatastoreResolution.Hour,
+            "day" => DatastoreResolution.Day,
+            "week" => DatastoreResolution.Week,
+            "month" => DatastoreResolution.Month,
+            "year" => DatastoreResolution.Year,
+            _ => (DatastoreResolution?)null
+        };
+        if (clusterId <= 0 || string.IsNullOrWhiteSpace(storage) || storage.Length > 255 || resolution is null)
+            return BadRequest();
 
-        private static string GetText(JsonElement e, string key) =>
-            e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
-                ? value.GetString() ?? "" : "";
-        private static long GetBytes(JsonElement e, string key) =>
-            e.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number
-                && value.TryGetInt64(out var n) ? n : -1;
-        private static bool GetFlag(JsonElement e, string key) =>
-            e.TryGetProperty(key, out var value) && (
-                value.ValueKind == JsonValueKind.True ||
-                (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var n) && n == 1) ||
-                (value.ValueKind == JsonValueKind.String && value.GetString() == "1"));
+        await using var db = await dbFactory.CreateAsync(readToken);
+        if (!await db.ProxmoxClusters.AsNoTracking().AnyAsync(c => c.Id == clusterId, readToken))
+            return NotFound();
 
-        private sealed record StorageUsage(int ClusterId, string ClusterName, string Node,
-            string Storage, string Type, bool Shared, long UsedBytes, long TotalBytes);
+        await using var query = await queryFactory.CreateAsync(readToken);
+        if (!await query.InventoryStorages.AsNoTracking().AnyAsync(s => s.ClusterId == clusterId &&
+            s.StorageId == storage && s.Type == "nfs" && s.Shared && s.IsImageCapable, readToken))
+            return NotFound();
+
+        var cutoff = DatastoreHistoryService.FirstRetainedBucket(resolution.Value, DateTimeOffset.UtcNow);
+        var points = await query.DatastoreUsageSamples.AsNoTracking()
+            .Where(s => s.ClusterId == clusterId && s.StorageId == storage &&
+                s.Resolution == (int)resolution.Value && s.BucketStart >= cutoff)
+            .OrderBy(s => s.BucketStart)
+            .Select(s => new { s.BucketStart, s.MeasuredAt, s.UsedBytes, s.TotalBytes })
+            .ToListAsync(readToken);
+        if (ct.IsCancellationRequested) return StatusCode(499);
+        return Ok(points);
     }
 }

@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using BareProx.Data;
 using BareProx.Models;
@@ -97,47 +96,48 @@ namespace BareProx.Services.Proxmox.Ops
             }
 
             // --- Attempt 1
-            var client1 = await _auth.GetAuthenticatedClientForUrlAsync(cluster, absoluteUrl, ct);
+            using var client1 = await _auth.GetAuthenticatedClientForUrlAsync(cluster, absoluteUrl, ct);
+            client1.DefaultRequestHeaders.TryGetValues("Authorization", out var authorization);
+            var sentApiToken = authorization?.SingleOrDefault();
+            HttpStatusCode authFailureStatus;
             using (var req1 = new HttpRequestMessage(method, absoluteUrl)
             {
                 Content = requestBody is null ? null : new StringContent(requestBody, Encoding.UTF8, mediaType)
             })
             {
-                _logger.LogDebug("▶ Proxmox {Method} {Url}\nPayload:\n{Payload}", method, absoluteUrl, requestBody ?? "<no content>");
                 var resp1 = await client1.SendAsync(req1, ct);
 
                 if (resp1.IsSuccessStatusCode)
                     return resp1;
 
-                if (resp1.StatusCode is not HttpStatusCode.Unauthorized and not HttpStatusCode.Forbidden)
+                if (resp1.StatusCode != HttpStatusCode.Unauthorized &&
+                    (resp1.StatusCode != HttpStatusCode.Forbidden || sentApiToken is not null))
                 {
-                    // Keep existing behavior: throw on non-auth errors
-                    var body = await resp1.Content.ReadAsStringAsync(ct);
-                    _logger.LogDebug("◀ Proxmox {Code} {Reason}\nBody:\n{Body}", (int)resp1.StatusCode, resp1.ReasonPhrase, body);
-                    resp1.EnsureSuccessStatusCode();
-                    return resp1; // unreachable
+                    // A token permission failure cannot be fixed by rotating the secret.
+                    _logger.LogWarning("Proxmox API {Method} {Url} failed with HTTP {Code} {Reason}",
+                        method, absoluteUrl, (int)resp1.StatusCode, resp1.ReasonPhrase);
+                    using (resp1)
+                        resp1.EnsureSuccessStatusCode();
                 }
 
-                // Auth error: dispose and recover once
-                var body1 = await resp1.Content.ReadAsStringAsync(ct);
-                _logger.LogInformation("Auth issue ({Code}) on {Url}. Will attempt recovery and retry once. Body: {Body}",
-                    (int)resp1.StatusCode, absoluteUrl, body1);
-
+                authFailureStatus = resp1.StatusCode;
                 resp1.Dispose();
             }
 
             // --- Recovery
             var hostForRecovery = await PickHostForRecoveryAsync();
-            if (hostForRecovery != null)
+            var recovered = hostForRecovery is not null && (sentApiToken is not null
+                ? await _auth.TryRecoverApiTokenAsync(cluster, hostForRecovery, sentApiToken, ct)
+                : await _auth.TryRecoverTicketAsync(cluster, hostForRecovery, ct));
+            if (!recovered)
             {
-                if (cluster.UseApiToken)
-                    await _auth.TryRecoverApiTokenAsync(cluster, hostForRecovery, ct);
-                else
-                    await _auth.TryRecoverTicketAsync(cluster, hostForRecovery, ct);
+                var endpoint = new Uri(absoluteUrl).GetLeftPart(UriPartial.Path);
+                throw new HttpRequestException(
+                    $"Proxmox authentication recovery failed for {method} {endpoint}.", null, authFailureStatus);
             }
 
             // --- Attempt 2
-            var client2 = await _auth.GetAuthenticatedClientForUrlAsync(cluster, absoluteUrl, ct);
+            using var client2 = await _auth.GetAuthenticatedClientForUrlAsync(cluster, absoluteUrl, ct);
             using (var req2 = new HttpRequestMessage(method, absoluteUrl)
             {
                 Content = requestBody is null ? null : new StringContent(requestBody, Encoding.UTF8, mediaType)
@@ -147,10 +147,11 @@ namespace BareProx.Services.Proxmox.Ops
 
                 if (!resp2.IsSuccessStatusCode)
                 {
-                    var body2 = await resp2.Content.ReadAsStringAsync(ct);
-                    _logger.LogWarning("Proxmox retry failed: {Code} {Reason} for {Url}. Body: {Body}",
-                        (int)resp2.StatusCode, resp2.ReasonPhrase, absoluteUrl, body2);
-                    resp2.EnsureSuccessStatusCode();
+                    _logger.LogWarning("Proxmox API retry {Method} {Url} using {AuthMode} failed with HTTP {Code} {Reason}",
+                        method, absoluteUrl, sentApiToken is not null ? "API token" : "ticket",
+                        (int)resp2.StatusCode, resp2.ReasonPhrase);
+                    using (resp2)
+                        resp2.EnsureSuccessStatusCode();
                 }
 
                 return resp2;

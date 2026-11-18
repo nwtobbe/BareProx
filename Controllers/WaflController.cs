@@ -19,6 +19,7 @@
  */
 
 using BareProx.Data;
+using Microsoft.AspNetCore.Authorization;
 using BareProx.Models;
 using BareProx.Services;
 using BareProx.Services.Netapp;
@@ -31,6 +32,7 @@ using System.Text.RegularExpressions;
 
 namespace BareProx.Controllers
 {
+    [Authorize]
     public class WaflController : Controller
     {
         private readonly IDbContextFactory<ApplicationDbContext> _dbf;
@@ -91,6 +93,9 @@ namespace BareProx.Controllers
 
             var netappControllers = await db.NetappControllers
                 .AsNoTracking()
+                .OrderByDescending(c => c.IsPrimary)
+                .ThenBy(c => c.Hostname)
+                .ThenBy(c => c.Id)
                 .ToListAsync(ct);
 
             if (netappControllers.Count == 0)
@@ -251,97 +256,115 @@ namespace BareProx.Controllers
             return View(result);
         }
 
+        [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> SnapMirrorGraph(CancellationToken ct)
         {
             await using var db = await _dbf.CreateDbContextAsync(ct);
-            await using var qdb = await _qdbf.CreateDbContextAsync(ct);
 
-            var snapshotList = await qdb.NetappSnapshots.AsNoTracking().ToListAsync(ct);
+            // The page uses only the inventory persisted by background collection.
+            static (int ControllerId, string Volume) VolumeKey(int controllerId, string? volume) =>
+                (controllerId, (volume ?? string.Empty).ToUpperInvariant());
 
-            var policies = await db.SnapMirrorPolicies.AsNoTracking().ToListAsync(ct);
-            var retentions = await db.SnapMirrorPolicyRetentions.AsNoTracking().ToListAsync(ct);
-            var relationsRaw = await db.SnapMirrorRelations.AsNoTracking().ToListAsync(ct);
-
-            static string Key(int cid, string? vol) => $"{cid}||{(vol ?? string.Empty).ToLowerInvariant()}";
-
-            var enabledVolKeys = (await db.SelectedNetappVolumes
-                    .AsNoTracking()
+            var enabledVolumeKeys = (await db.SelectedNetappVolumes.AsNoTracking()
                     .Where(v => v.Disabled != true && v.VolumeName != null && v.VolumeName != "")
                     .Select(v => new { v.NetappControllerId, v.VolumeName })
                     .ToListAsync(ct))
-                .Select(x => Key(x.NetappControllerId, x.VolumeName))
-                .ToHashSet(StringComparer.Ordinal);
+                .Select(v => VolumeKey(v.NetappControllerId, v.VolumeName))
+                .ToHashSet();
+            var relationships = (await db.SnapMirrorRelations.AsNoTracking().ToListAsync(ct))
+                .Where(r => enabledVolumeKeys.Contains(VolumeKey(r.SourceControllerId, r.SourceVolume)) &&
+                            enabledVolumeKeys.Contains(VolumeKey(r.DestinationControllerId, r.DestinationVolume)))
+                .ToList();
 
-            var relationsFiltered = relationsRaw.Where(r =>
-                enabledVolKeys.Contains(Key(r.SourceControllerId, r.SourceVolume)) &&
-                enabledVolKeys.Contains(Key(r.DestinationControllerId, r.DestinationVolume))
-            ).ToList();
+            var result = new List<SnapMirrorRelationGraphDto>(relationships.Count);
+            if (relationships.Count == 0)
+                return View(result);
 
-            var policyByUuid = policies
-                .Where(p => !string.IsNullOrEmpty(p.Uuid))
-                .ToDictionary(p => p.Uuid!, p => p, StringComparer.OrdinalIgnoreCase);
+            var policies = await db.SnapMirrorPolicies.AsNoTracking().Include(p => p.Retentions).ToListAsync(ct);
+            var policyByUuid = policies.Where(p => !string.IsNullOrEmpty(p.Uuid))
+                .ToDictionary(p => p.Uuid!, StringComparer.OrdinalIgnoreCase);
+            var controllerNames = await db.NetappControllers.AsNoTracking().ToDictionaryAsync(
+                c => c.Id, c => string.IsNullOrWhiteSpace(c.Hostname) ? $"#{c.Id}" : c.Hostname, ct);
 
-            var retentionsByPolicyId = retentions
-                .GroupBy(r => r.SnapMirrorPolicyId)
-                .ToDictionary(g => g.Key, g => g.ToList());
+            await using var qdb = await _qdbf.CreateDbContextAsync(ct);
+            var sourceIds = relationships.Select(r => r.SourceControllerId).Distinct().ToArray();
+            var destinationIds = relationships.Select(r => r.DestinationControllerId).Distinct().ToArray();
+            var labeledSnapshots = qdb.NetappSnapshots.AsNoTracking()
+                .Where(s => s.SnapmirrorLabel == "hourly" || s.SnapmirrorLabel == "daily" || s.SnapmirrorLabel == "weekly");
+            var sourceTotals = await labeledSnapshots
+                .Where(s => s.ExistsOnPrimary && sourceIds.Contains(s.PrimaryControllerId))
+                .GroupBy(s => new { s.PrimaryControllerId, s.PrimaryVolume, s.SnapmirrorLabel })
+                .Select(g => new { g.Key.PrimaryControllerId, g.Key.PrimaryVolume, g.Key.SnapmirrorLabel, Count = g.Count() })
+                .ToListAsync(ct);
+            var destinationTotals = await labeledSnapshots
+                .Where(s => s.ExistsOnSecondary && s.SecondaryControllerId.HasValue &&
+                            destinationIds.Contains(s.SecondaryControllerId.Value))
+                .GroupBy(s => new { s.SecondaryControllerId, s.SecondaryVolume, s.SnapmirrorLabel })
+                .Select(g => new { g.Key.SecondaryControllerId, g.Key.SecondaryVolume, g.Key.SnapmirrorLabel, Count = g.Count() })
+                .ToListAsync(ct);
 
-            var controllerNames = await db.NetappControllers
-                .AsNoTracking()
-                .ToDictionaryAsync(
-                    c => c.Id,
-                    c => string.IsNullOrWhiteSpace(c.Hostname) ? $"#{c.Id}" : c.Hostname,
-                    ct);
+            // SQLite groups stored spellings separately. Combine case variants
+            // here to retain the page's case-insensitive volume matching.
+            var sourceCounts = sourceTotals
+                .GroupBy(x => (VolumeKey(x.PrimaryControllerId, x.PrimaryVolume), x.SnapmirrorLabel))
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Count));
+            var destinationCounts = destinationTotals
+                .GroupBy(x => (VolumeKey(x.SecondaryControllerId.GetValueOrDefault(), x.SecondaryVolume), x.SnapmirrorLabel))
+                .ToDictionary(g => g.Key, g => g.Sum(x => x.Count));
 
-            var relations = new List<SnapMirrorRelationGraphDto>();
-            foreach (var rel in relationsFiltered)
+            var refreshKeys = destinationIds.Select(NetappSnapmirrorService.RelationshipRefreshKey).ToArray();
+            var observationDates = await qdb.InventoryMetadata.AsNoTracking()
+                .Where(m => refreshKeys.Contains(m.Key))
+                .ToDictionaryAsync(m => m.Key, m => m.Value, ct);
+
+            foreach (var relation in relationships)
             {
-                policyByUuid.TryGetValue(rel.PolicyUuid ?? "", out var policy);
-                var relRetentions = retentionsByPolicyId.GetValueOrDefault(policy?.Id ?? 0, new List<SnapMirrorPolicyRetention>());
-                int R(string lbl) => relRetentions.FirstOrDefault(r => r.Label == lbl)?.Count ?? 0;
-                string? locked = relRetentions.FirstOrDefault(r => r.Period != null)?.Period;
-
-                relations.Add(new SnapMirrorRelationGraphDto
+                policyByUuid.TryGetValue(relation.PolicyUuid ?? "", out var policy);
+                var retentions = policy?.Retentions;
+                int Retention(string label) => retentions?.FirstOrDefault(r => r.Label == label)?.Count ?? 0;
+                var sourceKey = VolumeKey(relation.SourceControllerId, relation.SourceVolume);
+                var destinationKey = VolumeKey(relation.DestinationControllerId, relation.DestinationVolume);
+                var savedTime = observationDates.GetValueOrDefault(
+                    NetappSnapmirrorService.RelationshipRefreshKey(relation.DestinationControllerId));
+                DateTime? observedUtc = DateTime.TryParse(savedTime, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.RoundtripKind, out var time) && time.Kind == DateTimeKind.Utc
+                    ? time : null;
+                result.Add(new SnapMirrorRelationGraphDto
                 {
-                    SourceController = controllerNames.GetValueOrDefault(rel.SourceControllerId, $"#{rel.SourceControllerId}"),
-                    DestinationController = controllerNames.GetValueOrDefault(rel.DestinationControllerId, $"#{rel.DestinationControllerId}"),
-                    SourceVolume = rel.SourceVolume,
-                    DestinationVolume = rel.DestinationVolume,
-                    SourceControllerId = rel.SourceControllerId,
-                    DestinationControllerId = rel.DestinationControllerId,
-                    Health = rel.healthy ? "Healthy" : "Unhealthy",
-                    LagTime = FormatIso8601Duration(rel.lag_time),
-                    RelationUuid = rel.Uuid,
-                    PolicyName = policy?.Name ?? "",
-                    PolicyType = policy?.Type ?? "",
-                    HourlyRetention = R("hourly"),
-                    DailyRetention = R("daily"),
-                    WeeklyRetention = R("weekly"),
-                    LockedPeriod = FormatIso8601Duration(locked),
+                    SourceController = controllerNames.GetValueOrDefault(relation.SourceControllerId, $"#{relation.SourceControllerId}"),
+                    DestinationController = controllerNames.GetValueOrDefault(relation.DestinationControllerId, $"#{relation.DestinationControllerId}"),
+                    SourceVolume = relation.SourceVolume,
+                    DestinationVolume = relation.DestinationVolume,
+                    SourceSvm = relation.SourceSvmName,
+                    DestinationSvm = relation.DestinationSvmName,
+                    SourceControllerId = relation.SourceControllerId,
+                    DestinationControllerId = relation.DestinationControllerId,
+                    Health = relation.healthy ? "Healthy" : "Unhealthy",
+                    RelationshipState = relation.state,
+                    LastTransferState = relation.LastTransferState,
+                    ObservedAtUtc = observedUtc,
+                    LagTime = FormatIso8601Duration(relation.lag_time),
+                    RelationUuid = relation.Uuid,
+                    PolicyName = policy?.Name ?? relation.SnapMirrorPolicy ?? "",
+                    PolicyType = policy?.Type ?? relation.PolicyType ?? "",
+                    HourlyRetention = Retention("hourly"),
+                    DailyRetention = Retention("daily"),
+                    WeeklyRetention = Retention("weekly"),
+                    LockedPeriod = FormatIso8601Duration(retentions?.FirstOrDefault(r => r.Period != null)?.Period),
+                    HourlySnapshotsPrimary = sourceCounts.GetValueOrDefault((sourceKey, "hourly")),
+                    DailySnapshotsPrimary = sourceCounts.GetValueOrDefault((sourceKey, "daily")),
+                    WeeklySnapshotsPrimary = sourceCounts.GetValueOrDefault((sourceKey, "weekly")),
+                    HourlySnapshotsSecondary = destinationCounts.GetValueOrDefault((destinationKey, "hourly")),
+                    DailySnapshotsSecondary = destinationCounts.GetValueOrDefault((destinationKey, "daily")),
+                    WeeklySnapshotsSecondary = destinationCounts.GetValueOrDefault((destinationKey, "weekly"))
                 });
             }
 
-            foreach (var rel in relations)
-            {
-                var primarySnaps = snapshotList.Where(s =>
-                    s.PrimaryControllerId == rel.SourceControllerId &&
-                    string.Equals(s.PrimaryVolume, rel.SourceVolume, StringComparison.OrdinalIgnoreCase) &&
-                    s.ExistsOnPrimary == true);
-
-                rel.HourlySnapshotsPrimary = primarySnaps.Count(s => s.SnapmirrorLabel == "hourly");
-                rel.DailySnapshotsPrimary = primarySnaps.Count(s => s.SnapmirrorLabel == "daily");
-                rel.WeeklySnapshotsPrimary = primarySnaps.Count(s => s.SnapmirrorLabel == "weekly");
-
-                var secondarySnaps = snapshotList.Where(s =>
-                    s.SecondaryControllerId == rel.DestinationControllerId &&
-                    string.Equals(s.SecondaryVolume, rel.DestinationVolume, StringComparison.OrdinalIgnoreCase) &&
-                    s.ExistsOnSecondary == true);
-
-                rel.HourlySnapshotsSecondary = secondarySnaps.Count(s => s.SnapmirrorLabel == "hourly");
-                rel.DailySnapshotsSecondary = secondarySnaps.Count(s => s.SnapmirrorLabel == "daily");
-                rel.WeeklySnapshotsSecondary = secondarySnaps.Count(s => s.SnapmirrorLabel == "weekly");
-            }
-
-            return View(relations);
+            return View(result.OrderBy(r => r.SourceController, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.SourceVolume, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.DestinationController, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(r => r.DestinationVolume, StringComparer.OrdinalIgnoreCase).ToList());
         }
 
         [HttpGet]
@@ -372,6 +395,7 @@ namespace BareProx.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> MountSnapshot(MountSnapshotViewModel model, CancellationToken ct)
         {
             if (!ModelState.IsValid) return BadRequest("Invalid input.");
@@ -525,7 +549,7 @@ namespace BareProx.Controllers
                     var cluster = await db.ProxmoxClusters
                         .Include(c => c.Hosts)
                         .AsNoTracking()
-                        .FirstOrDefaultAsync(ct);
+                        .OrderBy(x => x.Id).FirstOrDefaultAsync(ct);
 
                     if (cluster == null)
                     {
@@ -557,7 +581,11 @@ namespace BareProx.Controllers
                     }
                 }
 
-                TempData["Message"] = $"Snapshot {model.SnapshotName} cloned and mounted as {cloneName}.";
+                var message = $"Snapshot {model.SnapshotName} cloned and mounted as {cloneName}.";
+                if (string.Equals(Request.Headers["X-Requested-With"].ToString(), "XMLHttpRequest", StringComparison.OrdinalIgnoreCase))
+                    return Json(new { ok = true, message });
+
+                TempData["Message"] = message;
                 return RedirectToAction("Snapshots");
             }
             catch (Exception ex)
@@ -573,6 +601,7 @@ namespace BareProx.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> UpdateSnapMirror(
             string relationUuid,
             CancellationToken ct)
@@ -732,6 +761,7 @@ namespace BareProx.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> PrepareAttachDisk(
             int clusterId,
             int targetVmId,
@@ -931,6 +961,7 @@ namespace BareProx.Controllers
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> MountDiskFromSnapshot(
             int clusterId,
             int targetVmId,

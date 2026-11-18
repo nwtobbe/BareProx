@@ -1,7 +1,7 @@
-﻿/*
+/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 namespace BareProx.Models
 {
@@ -62,6 +61,7 @@ namespace BareProx.Models
     {
         public string VolumeName { get; set; } = "";
         public List<SnapshotInfo> OrphanedSnapshots { get; set; } = new();
+        public string? InventoryError { get; set; }
         public string ControllerName { get; set; } = "";
         public int ControllerId { get; set; }
     }

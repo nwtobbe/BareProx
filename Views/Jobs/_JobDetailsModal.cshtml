@@ -1,18 +1,42 @@
-﻿@model BareProx.Models.JobDetailsViewModel
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model BareProx.Models.JobDetailsViewModel
 
 @{
     var total = Model.VmResults?.Count ?? 0;
     var ok = Model.VmResults?.Count(x => x.Status == "Success") ?? 0;
     var skipped = Model.VmResults?.Count(x => x.Status == "Skipped") ?? 0;
     var failed = Model.VmResults?.Count(x => x.Status == "Failed") ?? 0;
+    var warned = Model.VmResults?.Count(x => x.Status == "Warning") ?? 0;
 
     string Badge(string s) => s switch
     {
         "Completed" => "success",
         "Success" => "success",
         "Failed" => "danger",
+        "Warning" or "Completed with warnings" => "warning text-dark",
         "Cancelled" => "warning",
-        "Skipped" => "warning",
+        "Skipped" => "secondary",
         "Running" => "info",
         _ => "secondary"
     };
@@ -32,7 +56,8 @@
         <div class="ms-auto d-flex gap-2">
             <span class="badge bg-secondary">Total @total</span>
             <span class="badge bg-success">Success @ok</span>
-            <span class="badge bg-warning text-dark">Skipped @skipped</span>
+            <span class="badge bg-warning text-dark">Warnings @warned</span>
+            <span class="badge bg-secondary">Skipped @skipped</span>
             <span class="badge bg-danger">Failed @failed</span>
         </div>
     </div>
@@ -76,14 +101,14 @@
             <table class="table table-sm align-middle">
                 <thead class="table-light">
                     <tr>
-                        <th style="width: 80px;">VMID</th>
-                        <th>Name</th>
-                        <th style="width: 180px;">Host</th>
-                        <th style="width: 110px;">Status</th>
-                        <th>Reason / Error</th>
-                        <th style="width: 160px;">Snapshot</th>
-                        <th style="width: 160px;">IO Freeze</th>
-                        <th style="width: 80px;"></th>
+                        <th scope="col" style="width: 80px;">VMID</th>
+                        <th scope="col">Name</th>
+                        <th scope="col" style="width: 180px;">Host</th>
+                        <th scope="col" style="width: 110px;">Status</th>
+                        <th scope="col">Reason / Error</th>
+                        <th scope="col" style="width: 160px;">Snapshot</th>
+                        <th scope="col" style="width: 160px;">IO Freeze</th>
+                        <th scope="col" style="width: 80px;"></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -104,7 +129,7 @@
                                 }
                                 else if (!string.IsNullOrWhiteSpace(v.Reason))
                                 {
-                                    <span class="text-muted">@v.Reason</span>
+                                    <span class="@(v.Status == "Warning" ? "fw-semibold" : "text-muted")">@v.Reason</span>
                                 }
                                 else
                                 {
@@ -112,9 +137,16 @@
                                 }
                             </td>
                             <td class="text-nowrap">
-                                <span class="badge bg-@(v.SnapshotTaken ? "success" : "secondary")">
-                                    snapshot @(v.SnapshotTaken ? "yes" : "no")
-                                </span>
+                                @if (!v.SnapshotTaken && v.Reason?.StartsWith("Proxmox snapshot disabled:") == true)
+                                {
+                                    <span class="badge bg-warning text-dark" title="@v.Reason">snapshot disabled</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-@(v.SnapshotTaken ? "success" : "secondary")">
+                                        snapshot @(v.SnapshotTaken ? "yes" : "no")
+                                    </span>
+                                }
                             </td>
                             <td>
                                 <small class="text-muted">attempted: @(v.IoFreezeAttempted ? "yes" : "no")</small><br />

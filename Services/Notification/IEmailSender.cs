@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -27,4 +26,9 @@ namespace BareProx.Services.Notifications;
 public interface IEmailSender
 {
     Task SendAsync(string to, string subject, string htmlBody, CancellationToken ct = default);
+
+    // The multipart variant supplies a readable plain-text alternative for
+    // backup outcomes and system alerts, without changing legacy callers.
+    Task SendAsync(string to, string subject, string htmlBody, string plainTextBody,
+        CancellationToken ct = default);
 }

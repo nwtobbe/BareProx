@@ -1,4 +1,24 @@
-﻿// Licensed to the .NET Foundation under one or more agreements.
+﻿/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 #nullable disable
 
@@ -29,6 +49,8 @@ namespace BareProx.Areas.Identity.Pages.Account.Manage
         ///     This API supports the ASP.NET Core Identity default UI infrastructure and is not intended to be used
         ///     directly from your code. This API may change or be removed in future releases.
         /// </summary>
+        [BindProperty]
+        [Required]
         public string Username { get; set; }
 
         /// <summary>
@@ -95,8 +117,26 @@ namespace BareProx.Areas.Identity.Pages.Account.Manage
 
             if (!ModelState.IsValid)
             {
-                await LoadAsync(user);
+                Username ??= await _userManager.GetUserNameAsync(user);
                 return Page();
+            }
+
+            var username = Username?.Trim();
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                ModelState.AddModelError(nameof(Username), "Username is required.");
+                return Page();
+            }
+
+            if (!string.Equals(await _userManager.GetUserNameAsync(user), username, StringComparison.Ordinal))
+            {
+                var setUserNameResult = await _userManager.SetUserNameAsync(user, username);
+                if (!setUserNameResult.Succeeded)
+                {
+                    foreach (var error in setUserNameResult.Errors)
+                        ModelState.AddModelError(nameof(Username), error.Description);
+                    return Page();
+                }
             }
 
             var phoneNumber = await _userManager.GetPhoneNumberAsync(user);

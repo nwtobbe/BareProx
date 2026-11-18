@@ -1,0 +1,64 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@page
+@model TwoFactorAuthenticationModel
+@{
+    ViewData["Title"] = "Two-factor authentication";
+    ViewData["ActivePage"] = ManageNavPages.TwoFactorAuthentication;
+}
+
+<h3>@ViewData["Title"]</h3>
+@if (TempData["StatusMessage"] is string message)
+{
+    <p class="alert alert-info" role="status">@message</p>
+}
+
+@if (!Model.Configured)
+{
+    <p>Two-factor authentication is off.</p>
+    <a asp-page="./EnableAuthenticator" class="btn btn-primary">Set up authenticator app</a>
+}
+else
+{
+    <p>Two-factor authentication is enabled.@(Model.Required ? " Your administrator requires it for this account." : "")</p>
+    @if (Model.RecoveryCodesAllowed)
+    {
+        <p>Recovery codes remaining: @Model.RecoveryCodesLeft</p>
+    }
+    <div class="d-flex flex-wrap gap-2">
+        @if (Model.RecoveryCodesAllowed)
+        {
+            <a asp-page="./GenerateRecoveryCodes" class="btn btn-outline-secondary">Generate recovery codes</a>
+        }
+        <a asp-page="./ResetAuthenticator" class="btn btn-outline-secondary">Reset authenticator app</a>
+        @if (!Model.Required)
+        {
+            <a asp-page="./Disable2fa" class="btn btn-outline-danger">Disable 2FA</a>
+        }
+        @if (Model.IsBrowserRemembered)
+        {
+            <form method="post" asp-page-handler="ForgetBrowser">
+                <button type="submit" class="btn btn-outline-secondary">Forget this browser</button>
+            </form>
+        }
+    </div>
+}

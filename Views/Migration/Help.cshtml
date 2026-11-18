@@ -1,8 +1,30 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
 @{
     ViewData["Title"] = "Migration – Help";
 }
 
-<h2 class="mb-3">Migration Help</h2>
+<h1 class="mb-3">Migration Help</h1>
 
 <div class="card border-0 bg-light mb-4">
     <div class="card-body py-3">
@@ -20,6 +42,8 @@
             <a href="#configuration" class="link-secondary me-2">VM configuration</a> ·
             <a href="#automatic" class="link-secondary me-2">Automatic migration</a> ·
             <a href="#manual" class="link-secondary me-2">Manual migration</a> ·
+            <a href="#supported-linux" class="link-secondary me-2">Supported Linux</a> ·
+            <a href="#revert" class="link-secondary me-2">Revert</a> ·
             <a href="#queue" class="link-secondary me-2">Queue &amp; concurrency</a> ·
             <a href="#admin-controls" class="link-secondary me-2">Clear queue &amp; disable Migration</a> ·
             <a href="#after" class="link-secondary me-2">After migration</a> ·
@@ -38,8 +62,10 @@
         A migration changes hypervisor, virtual hardware, storage presentation and network devices.
     </p>
     <p class="mb-0">
-        <strong>Important:</strong> BareProx deliberately does not automatically retry or roll back a failed cutover.
-        If a migration fails after the VMware VM has been powered off, inspect both VMware and Proxmox before taking any recovery action.
+        <strong>Important:</strong> BareProx does not automatically retry or revert a failed cutover.
+        An explicitly requested, guarded <a href="#revert" class="alert-link">Revert</a> can restore
+        original VMware files from a verified ONTAP safety snapshot, but it is not an automatic rollback.
+        If migration fails after shutdown, inspect VMware, ONTAP and Proxmox before taking recovery action.
     </p>
 </div>
 
@@ -48,9 +74,15 @@
         <h3 class="h5 card-title">1. How migration works</h3>
         <p>
             BareProx migrates VMware VMs to Proxmox by using a datastore that is accessible from both environments.
-            The VMware VMDK data remains on the shared datastore while BareProx creates the Proxmox VM configuration and
-            points Proxmox at the VMware disk data. After the VM has been verified, move the disks to their final Proxmox
-            datastore in the normal Proxmox way.
+            Depending on the chosen disk method, BareProx either uses existing VMDK files or converts them into
+            verified standalone QCOW2 or RAW disks on the Proxmox migration datastore.
+            After the VM has been verified, move disks to their intended final Proxmox storage if needed.
+        </p>
+        <p>
+            On the <strong>Disks</strong> tab in <strong>Import Guest</strong>, choose <strong>Use existing VMDKs (fast)</strong>
+            to access <strong>Disable VMDKs in the VMware VM after migration</strong>. The checkbox is available
+            for both Manual and Automatic migration. It disables the VMware disk slots after a successful
+            migration and leaves the VMDK files in place. Selecting QCOW2 or RAW clears and hides the checkbox.
         </p>
 
         <div class="row g-3">
@@ -58,13 +90,17 @@
                 <div class="border rounded p-3 h-100">
                     <h4 class="h6">Automatic migration <span class="badge bg-info text-dark ms-1">Recommended when eligible</span></h4>
                     <p class="mb-2">
-                        BareProx prepares Windows through vCenter Guest Operations, installs the required VirtIO components,
-                        preserves the network mapping, removes VMware Tools during cutover, shuts the source VM down,
-                        creates and starts the Proxmox VM, and verifies the guest. A single VMID-specific NetApp safety snapshot is taken before staging begins.
+                        BareProx uses vCenter Guest Operations to prepare eligible Windows and Linux guests while VMware
+                        is still running, preserves the source-to-target network mapping, verifies a controlled source shutdown,
+                        creates the Proxmox VM and verifies its first boot. Windows receives VirtIO preparation and removes
+                        VMware Tools at cutover; Linux receives distribution-specific boot/network and QEMU Guest Agent preparation.
+                        Native QCOW2/RAW routes use an initial ONTAP safety snapshot and a separately verified shared,
+                        powered-off cutover snapshot per ONTAP volume. BareProx does not create VMware snapshots.
                     </p>
                     <p class="mb-0 small text-muted">
-                        Supported for Windows Server 2016, 2019, 2022 and 2025 (64-bit) when the VM is powered on,
-                        VMware Tools is running and the VMware snapshot check is clear.
+                        Supported releases include Windows Server 2012 R2 (two-boot workflow), 2016, 2019, 2022 and 2025 (64-bit) and the
+                        <a href="#supported-linux">listed Linux distributions</a>, subject to powered-on source,
+                        running VMware Tools/open-vm-tools, verified credentials and clear snapshot checks.
                     </p>
                 </div>
             </div>
@@ -76,8 +112,8 @@
                         builds the Proxmox VM and disk descriptors, and leaves first boot and guest preparation to you.
                     </p>
                     <p class="mb-0 small text-muted">
-                        Use manual mode for Windows Server 2012 R2 and older, Linux, unsupported guests, or whenever you want
-                        to control the guest preparation and cutover yourself.
+                        Use manual mode for Windows Server 2012 (non-R2) and older, Linux releases outside the supported
+                        automatic list, other unsupported guests, or whenever you prefer to control preparation and cutover yourself.
                     </p>
                 </div>
             </div>
@@ -92,10 +128,10 @@
             <table class="table table-sm align-middle mb-0">
                 <thead class="table-light">
                     <tr>
-                        <th>Guest / feature</th>
-                        <th>Automatic</th>
-                        <th>Manual</th>
-                        <th>Notes</th>
+                        <th scope="col">Guest / feature</th>
+                        <th scope="col">Automatic</th>
+                        <th scope="col">Manual</th>
+                        <th scope="col">Notes</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -106,16 +142,26 @@
                         <td>Automatic mode additionally requires powered-on VM, running VMware Tools and verified guest credentials.</td>
                     </tr>
                     <tr>
-                        <td>Windows Server 2012 R2 and older</td>
+                        <td>Windows Server 2012 R2, 64-bit</td>
+                        <td><span class="text-warning fw-semibold">Supported (two-boot)</span></td>
+                        <td><span class="text-success fw-semibold">Supported</span></td>
+                        <td>Works with the in-box PowerShell 4.0 (WMF 5.1 also fine) and requires the guest tools operation selected.
+                            VirtIO guest tools are installed before VMware shutdown. Proxmox first boots Windows from <code>sata0</code>
+                            with data disks (or a temporary 1 GiB disk) on VirtIO SCSI, then shuts it down, moves the same boot volume
+                            to <code>scsi0</code> and verifies a second boot. A temporary disk is deleted when it is detached; if that fails, it is left as an unused volume and the migration log says so.</td>
+                    </tr>
+                    <tr>
+                        <td>Windows Server 2012 (non-R2) and older</td>
                         <td><span class="text-danger fw-semibold">Blocked</span></td>
                         <td>Manual only</td>
                         <td>Do not expect automatic GuestPrep/cutover to be offered.</td>
                     </tr>
                     <tr>
-                        <td>Linux</td>
-                        <td><span class="text-danger fw-semibold">Not supported</span></td>
-                        <td>Manual</td>
-                        <td>Manual Linux migration has received less testing than Windows.</td>
+                        <td>Supported Linux distributions (see list below)</td>
+                        <td><span class="text-success fw-semibold">Supported for listed releases</span></td>
+                        <td>Supported</td>
+                        <td>Automatic Linux requires exact guest release attestation, verified sudo/root access, running open-vm-tools,
+                            a matching offline QGA bundle when QGA is missing, and compatible guest boot/network configuration.</td>
                     </tr>
                     <tr>
                         <td>VMware snapshots</td>
@@ -147,6 +193,49 @@
     </div>
 </section>
 
+<section id="supported-linux" class="card mb-4">
+    <div class="card-body">
+        <h3 class="h5 card-title">Supported Linux distributions — automatic migration</h3>
+        <p>
+            The following <strong>64-bit Linux releases</strong> are explicitly recognized by the
+            native automatic migration OS attestation and have version-specific offline QEMU Guest Agent
+            bundles in BareProx. Eligibility is checked against the <code>/etc/os-release</code>
+            identity inside the running VMware guest; similar distribution names or unlisted releases
+            do not imply support.
+        </p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead class="table-light"><tr><th scope="col">Distribution</th><th scope="col">Supported automatic releases</th><th scope="col">Notes</th></tr></thead>
+                <tbody>
+                    <tr><td>Ubuntu LTS</td><td>22.04, 24.04, 26.04</td><td>APT-based QGA installation and network preparation, including changed destination MAC mappings.</td></tr>
+                    <tr><td>Debian</td><td>12, 13</td><td>APT-based QGA installation. Debian 12 point releases use the Debian 12 bundle.</td></tr>
+                    <tr><td>Red Hat Enterprise Linux</td><td>8, 9, 10</td><td>DNF and dracut; use registered repositories or privately acquired matching offline packages in Settings &rarr; Migration &rarr; Linux offline packages.</td></tr>
+                    <tr><td>Rocky Linux</td><td>8, 9, 10</td><td>DNF/YUM-compatible RPM preparation.</td></tr>
+                    <tr><td>AlmaLinux</td><td>9, 10</td><td>DNF-compatible RPM preparation.</td></tr>
+                    <tr><td>CentOS Stream</td><td>9, 10</td><td>CentOS Linux 8 / Stream 8 and older are not supported for automatic migration; use Manual migration or upgrade first.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            <strong>Not eligible for automatic Linux migration:</strong> CentOS Linux 8 / Stream 8 and older,
+            unlisted Ubuntu/Debian/Rocky/AlmaLinux/RHEL releases, Oracle Linux, SLES, Photon OS and other
+            distributions not explicitly attested by the current workflow. Use Manual migration
+            unless support is added.
+        </p>
+        <div class="alert alert-info mb-0">
+            <strong>Linux requirements:</strong> The VMware source must be powered on with usable
+            open-vm-tools/VMware Guest Operations and verified guest credentials with the required
+            sudo/root permissions. BareProx prepares QEMU Guest Agent, network/MAC mappings and
+            boot configuration before the first shutdown. If QGA is missing, BareProx stages the exact
+            verified offline bundle; an unreachable package repository must not be assumed to work.
+            Ubuntu/Debian APT locks (including <code>unattended-upgrades</code>) have a bounded wait;
+            a pre-GuestPrep lock pause can be resumed only on the <em>same live worker</em>.
+            A completed/failed GuestPrep attempt is <strong>not</strong> safely replayed by Resume.
+            Inspect the VM logs and both hypervisors after a failure.
+        </div>
+    </div>
+</section>
+
 <section id="prerequisites" class="card mb-4">
     <div class="card-body">
         <h3 class="h5 card-title">2. Prerequisites</h3>
@@ -163,13 +252,15 @@
             </li>
             <li class="mb-2">
                 <strong>Configure concurrency.</strong>
-                <em>Maximum parallel migrations</em> controls manual migration workers and automatic staging workers.
-                <em>Maximum parallel automated cutovers</em> separately limits the disruptive automatic shutdown/import phase.
+                <em>Maximum parallel migrations</em> sets the number of concurrent migration slots
+                (1–50). RAW/QCOW2 workers join the open preparation wave after acquiring a slot.
+                BareProx verifies the shared ONTAP snapshot roster separately for each volume.
             </li>
             <li class="mb-2">
                 <strong>For automatic migration, configure vCenter.</strong>
                 Enter and verify the vCenter server and credentials in Migration Settings.
-                vCenter Guest Operations is used to copy GuestPrep files and execute preparation inside Windows.
+                vCenter Guest Operations is used to transfer verified preparation assets and execute
+                guest preparation inside supported Windows and Linux VMs.
             </li>
             <li class="mb-2">
                 <strong>For automatic migration, VMware Tools must be running.</strong>
@@ -177,7 +268,7 @@
             </li>
             <li class="mb-2">
                 <strong>Remove/consolidate all VMware snapshots.</strong>
-                BareProx blocks queueing when snapshots exist or when snapshot status cannot be verified.
+                BareProx blocks queueing when VMware snapshots exist or snapshot status cannot be verified. BareProx does not create VMware snapshots during migration. ONTAP storage safety/recovery snapshots are independent and remain enabled.
             </li>
             <li>
                 <strong>Have a recovery plan.</strong>
@@ -191,8 +282,28 @@
     <div class="card-body">
         <h3 class="h5 card-title">3. Scan the migration datastore</h3>
         <p>
-            Open <a asp-action="Migrate">Migration</a>. BareProx scans the selected datastore and displays discovered source VMs.
-            The page refreshes the datastore automatically and can also be refreshed manually.
+            Open <a asp-action="Migrate">Migration</a>. The BareProx server scans the selected datastore in the background,
+            including when no one has this page open. The latest successful discovery is saved in QueryDB, and every browser
+            reads that shared snapshot rather than independently opening SSH/vCenter scans.
+            The server normally refreshes every two minutes; the page reads saved changes every 15 seconds.
+            Without vCenter, the scan still lists datastore VMs. VMware power and Tools status are shown as Unknown.
+        </p>
+        <p>
+            BareProx refreshes migration capabilities from Proxmox and ONTAP at startup and every two hours.
+            The wizard and migration workers share the saved results in QueryDB. If a required result is missing or expired,
+            BareProx checks the relevant system when it needs that result.
+        </p>
+        <p>
+            <strong>Refresh datastore</strong> requests an earlier server-side scan. Simultaneous requests from several
+            users on the same BareProx server join the current or next scan instead of starting duplicate scans.
+            The timestamp shows when the server last completed a successful scan; a warning indicates stale data
+            or a failed refresh, and the previous successful result remains visible. Closing the page does not
+            cancel a server-owned scan.
+        </p>
+        <p class="small text-muted">
+            This saved inventory is for discovery and UI only. Cached power, VMware Tools and snapshot indications
+            are not admission or cutover evidence: BareProx repeats live, exact-source safety checks when a VM is
+            queued and before source shutdown or disk conversion. Failed or stale inventory cannot authorize migration.
         </p>
         <p class="mb-2">Before opening a VM, check the source table:</p>
         <ul class="mb-0">
@@ -209,13 +320,34 @@
     <div class="card-body">
         <h3 class="h5 card-title">4. Review the destination VM configuration</h3>
         <p>
-            Click a source VM to open the migration flow. Eligible Windows Server VMs can choose between
-            <strong>Manual migration</strong> and <strong>Automated migration</strong>. Other guests open the manual wizard directly.
+            Click a source VM to open its configuration directly on General.
+            You can configure Disks and Network and queue a manual migration without guest authentication.
+            For an eligible powered-on guest with VMware Tools, successful credential verification reveals Guest Prep.
+            The default selected steps enable automatic preparation. With no steps selected, migration is manual.
+            The tab is hidden until authentication succeeds. No separate automatic-preparation switch is needed.
+            After successful authentication, guest inventory starts automatically; there is no separate inventory button.
+            Guest Prep shows OS, privilege, boot/storage, component, network and package observations with any missing evidence.
+            Collection uses temporary private report files, which are removed when their process has finished and ownership is established.
+        </p>
+        <p>
+            Guest Prep presents operation checkboxes with short descriptions. The shown steps initially match the current workflow.
+            Select no steps to use manual migration and shut down the VMware source yourself.
+            Partial selections cannot be queued until the execution flow supports them; unchecked choices are never silently ignored.
+            Running the automatic queue performs preparation and source shutdown; authentication and inventory alone do not start those changes.
+            Authentication expires after at most 15 minutes and must be repeated after credential or source-readiness changes.
+            Changing destination settings keeps valid guest authentication; the full configuration is checked when adding to the queue.
+            Editing an unstarted queued job retains its saved manual/automatic route and authentication.
+        </p>
+        <p>
+            Inventory does not install packages or drivers, activate disks, change network settings, remove VMware Tools or shut down the guest.
+            Incomplete collection is reported separately from successful authentication and does not change the existing migration route.
+            If process completion is unknown, BareProx does not restart or forcibly stop it and may leave temporary inventory files for inspection.
+            Destination changes retain source observations but require reassessment of preparation compatibility. Independent preparation execution is not yet available.
         </p>
 
         <div class="table-responsive">
             <table class="table table-sm align-middle">
-                <thead class="table-light"><tr><th>Setting</th><th>What to check</th></tr></thead>
+                <thead class="table-light"><tr><th scope="col">Setting</th><th scope="col">What to check</th></tr></thead>
                 <tbody>
                     <tr>
                         <td><strong>VM ID</strong></td>
@@ -227,7 +359,7 @@
                     </tr>
                     <tr>
                         <td><strong>CPU Type</strong></td>
-                        <td>Choose a model that is appropriate across the Proxmox cluster. <code>host</code> exposes the current host CPU but can reduce migration compatibility between unlike hosts.</td>
+                        <td>Choose a model that fits the verified cluster CPU baseline. RHEL 9 requires at least <code>x86-64-v2-AES</code>; RHEL 10, Rocky Linux 10 and CentOS Stream 10 require at least <code>x86-64-v3</code>. The selected model must fit the verified cluster baseline. <code>host</code> can reduce migration compatibility between unlike hosts.</td>
                     </tr>
                     <tr>
                         <td><strong>OS Type</strong></td>
@@ -239,7 +371,7 @@
                     </tr>
                     <tr>
                         <td><strong>Disks</strong></td>
-                        <td>Verify disk count and order carefully. For manual migrations, choose the disk bus (SCSI, SATA, VirtIO or IDE) and a unique target index within that bus. Confirm boot-disk order. Automatic migrations use SCSI with VirtIO SCSI single.</td>
+                        <td>Verify disk count and order carefully. For manual migrations, choose the disk bus (SCSI, SATA, VirtIO or IDE) and a unique target index within that bus. Confirm boot-disk order. Automatic migrations use VirtIO SCSI single. Windows Server 2012 R2 boots from SATA first, then switches its boot disk to SCSI.</td>
                     </tr>
                     <tr>
                         <td><strong>Network</strong></td>
@@ -273,20 +405,23 @@
 
         <h4 class="h6">A. Queue the VM</h4>
         <ol>
-            <li>Select <strong>Automated migration</strong>.</li>
-            <li>Review the detected source VM and proposed Proxmox configuration.</li>
-            <li>If necessary, choose <strong>Review/edit in existing wizard</strong> and correct VMID, name, CPU, RAM, disk order, bridges, VLANs or MAC addresses.</li>
-            <li>Enter Windows credentials and click <strong>Verify</strong>. BareProx performs a read-only vCenter Guest Operations test.</li>
-            <li>After successful verification, click <strong>Add to queue</strong>. The item enters <code>AutomationPending</code>.</li>
+            <li>Click the source VM to open General.</li>
+            <li>For an eligible Windows or supported Linux guest, enter guest credentials and click <strong>Verify</strong>. Success enables automatic preparation and reveals Guest Prep; no preparation or shutdown starts yet.</li>
+            <li>Review the Guest Prep checkboxes and short descriptions. Keep the current supported selection to queue the existing workflow.</li>
+            <li>Review VMID, name, CPU, RAM and the Disks/Network settings. The existing automatic hardware requirements apply after successful authentication.</li>
+            <li>Click <strong>Add to queue</strong> while verification remains valid. Destination validation still applies; the item enters <code>AutomationPending</code>.</li>
         </ol>
         <p class="small text-muted">
-            Guest credentials are stored encrypted for the automated migration. The stored Windows password is cleared after the migrated VM starts and QEMU Guest Agent responds.
+            Guest credentials are stored encrypted for automated migration. The stored Windows password is cleared
+            after the migrated VM starts and QEMU Guest Agent responds. Linux uses its own verified sudo/root
+            and first-boot preparation path; see <a href="#supported-linux">supported Linux releases</a>.
         </p>
 
         <h4 class="h6 mt-4">B. Start the queue</h4>
         <p>
-            Click <strong>Run Queue</strong> and confirm the migration. BareProx starts automatic staging workers up to
-            <em>Maximum parallel migrations</em>. The following flow happens independently for each VM:
+            Click <strong>Run Queue</strong> and confirm the migration. Workers start as slots become available
+            within the <em>Maximum parallel migrations</em> setting. A native RAW/QCOW2 wave completes
+            Guest Prep before shared ONTAP cutover. The Windows steps below are followed by the Linux flow.
         </p>
 
         <ol>
@@ -328,12 +463,12 @@
                 <strong>Cancel</strong> marks the item cancelled and stops the remaining BareProx workflow. It does <strong>not</strong> cancel an already-requested Windows shutdown or restore VMware Tools.
             </li>
             <li class="mb-2">
-                <strong>Reuse the existing migration snapshot.</strong>
-                BareProx does not create a second NetApp snapshot after shutdown. The one VMID-specific safety snapshot was already created before staging. The prepared Windows source state and the snapshot point-in-time are different; verify the Proxmox guest carefully before retiring VMware.
+                <strong>Storage snapshot used for migration.</strong>
+                The legacy importer reuses the VMID-specific NetApp safety snapshot taken before GuestPrep. This earlier point-in-time differs from the powered-off prepared source, so verify the migrated guest carefully. The ONTAP-native QCOW2 converter creates a separate <strong>final powered-off ONTAP cutover snapshot</strong>, converts and validates every disk, and then deletes that temporary snapshot after clone completion. On an uncertain or unsuccessful conversion it is kept for recovery; the initial ONTAP safety snapshot is retained. Neither path creates VMware snapshots.
             </li>
             <li class="mb-2">
                 <strong>Create the Proxmox VM.</strong>
-                BareProx validates the VMID, chooses the latest common Q35 machine type, creates rewritten VMDK descriptors, writes the Proxmox configuration and creates the EFI disk when required.
+                BareProx validates the VMID and Proxmox configuration. The legacy importer uses rewritten VMDK descriptors; the native converter publishes independently verified standalone QCOW2 disks. EFI storage is created when required.
             </li>
             <li class="mb-2">
                 <strong>Start the Proxmox VM.</strong>
@@ -350,6 +485,63 @@
             </li>
         </ol>
 
+        <h4 class="h6 mt-4">C. Automatic Linux cutover</h4>
+        <ol>
+            <li>Verify a <a href="#supported-linux">supported distribution</a>, working VMware Guest Operations and guest sudo/root access.</li>
+            <li>BareProx records the initial ONTAP safety snapshot and runs the Linux Guest Prep once, preparing QGA, boot settings and source-to-destination MAC/network mappings while VMware is still powered on.</li>
+            <li>After successful Guest Prep, BareProx immediately reserves the VM's own migration slot and initiates its <strong>guest-side graceful shutdown</strong>; it does not wait for its other wave members to finish Guest Prep first. Windows completes its one-way VMware Tools removal; Linux enables QGA for the next Proxmox boot and <strong>disables open-vm-tools for future boots without stopping the currently running vmtoolsd</strong>, which is still needed to launch the shutdown. Neither Linux nor Windows is powered off forcibly by the hypervisor.</li>
+            <li>If Linux is blocking shutdown, BareProx waits for the inhibitor to clear and then pauses if it persists. Use <code>systemd-inhibit --list</code> on the source to identify the blocker. <strong>Resume</strong> rechecks it before the first shutdown request.</li>
+            <li>BareProx records the original shutdown intent, requests graceful Linux shutdown once and independently verifies VMware <code>POWERED_OFF</code>. After the request was sent, <strong>Resume</strong> only rechecks power. If the command failed, shut down the source gracefully before resuming.</li>
+            <li>After independently confirming the VMware VM is <code>POWERED_OFF</code>, it waits for the shared snapshot. The same source-volume cohort includes <strong>Automatic and Manual RAW/QCOW2 disk-clone jobs</strong>. Manual sources must already be powered off and pass their own source identity/VMX checks; automatic guests shut themselves down first. The status counts verified participants, for example <strong>VMware VM powered off · 5/8 VMs prepared in this wave</strong>. Failed original workers are excluded only when their retained-failure proof permits it before the shared snapshot begins. All remaining sources are independently rechecked before the final ONTAP snapshot.</li>
+            <li>Disk conversion/clone and Proxmox VM preparation run from that verified snapshot. Once disks and the preboot configuration are verified, the <strong>migration slot is released before Proxmox boots</strong>; guest-agent and network first-boot verification continue under the original worker while the next queued migration begins.</li>
+        </ol>
+        <p class="small text-muted">
+            The queue shows <strong>Waiting for VM shutdown</strong> after Guest Prep.
+            After VMware confirms the source is off, the queue shows <strong>VMware VM powered off</strong>.
+            For conversion jobs it also shows how many VMs on the same ONTAP volume are prepared for cutover.
+            A VM counts as prepared only after BareProx verifies it is powered off.
+        </p>
+        <p class="small text-muted">
+            <strong>Dynamic migration slots and shared snapshot waves are different:</strong>
+            with concurrency set to 10, eight RAW/QCOW2 VMs and two Keep-existing-VMDKs
+            jobs use all ten slots. The preparation wave starts with the eight conversion jobs.
+            Automatic and Manual RAW/QCOW2 jobs can share a snapshot on the same ONTAP volume.
+            Each verified disk-ready handoff frees a slot. A queued conversion job that acquires
+            the slot can join while the preparation wave is open. Once all current members have
+            reached the preparation checkpoint, the roster closes and later jobs enter the next
+            wave. Press <strong>Play</strong> to include VMs added during an active run.
+            The final shared snapshot requires verified deletion of prior shared-wave snapshots on its volume.
+        </p>
+
+        <p class="small text-muted">
+            <strong>Waiting on ONTAP · previous wave snapshot not deleted:</strong>
+            This refers to a prior shared cutover snapshot on the same ONTAP volume.
+            File clone split progress can reach 100% even while the snapshot remains present.
+            BareProx waits for exact disk-ready/worker-exit evidence, completed clone jobs,
+            volume and snapshot identity and a verified DELETE/absence receipt before admitting
+            another snapshot. Review the latest <code>NativeSharedWaveCleanupDeferred</code> or
+            <code>NativeSharedWaveDeleteExplicitlyRejected</code> entry in Logs for the reason.
+            A verified <code>Done with warnings</code> does not veto cleanup.
+            A Failed VM is excluded before snapshot creation only after its original
+            worker has exited with retained recovery proof. After snapshot creation,
+            Failed or Warning status alone does not veto deletion: every accepted
+            ONTAP clone must first be verified terminal, the original worker
+            must have exited and the exact snapshot/owners/DELETE intent must
+            pass the same independent checks. Never manually delete a snapshot
+            or clear a retained attempt just to bypass this gate.
+        </p>
+        <p class="small text-muted">
+            <strong>Shutdown timeout and Resume:</strong> a timed-out Linux or
+            Windows power-off verification is paused against the <em>original
+            live attempt</em>, not marked as a failed migration or given a new
+            Guest Prep/shutdown command. Resume checks exact active ownership
+            and polls that same VMware VM again. The original shared snapshot
+            cohort stays protected. Automatic reassignment of a paused,
+            already admitted source to a different cohort is <em>not yet
+            supported</em>; it requires a separately verified live-worker
+            handoff before any snapshot POST. Do not stop/clear the lease
+            to simulate reassignment.
+        </p>
         <div class="alert alert-warning mb-0">
             <strong>If automatic migration fails after VMware has powered off:</strong>
             do not simply press Run Queue again. Check the queue logs, VMware power state, NetApp snapshot, Proxmox VM configuration and whether the destination VM is already present or running.
@@ -359,47 +551,219 @@
 
 <section id="manual" class="card mb-4 border-secondary">
     <div class="card-header bg-secondary bg-opacity-10">
-        <h3 class="h5 mb-0">6. Manual migration — step by step</h3>
+        <h3 class="h5 mb-0">6. Manual migration — full step-by-step guide</h3>
     </div>
     <div class="card-body">
         <p>
-            Manual migration leaves all in-guest preparation and first boot decisions to you. It is the correct choice for
-            Windows Server 2012 R2 and older, Linux and other VMs that are not eligible for automatic migration.
+            Use Manual when you want to control the VMware shutdown and the first Proxmox boot yourself,
+            or when the guest is not eligible for Automatic migration. This includes Windows Server 2012 (non-R2)
+            and older, unlisted Linux distributions and other unsupported automatic guests.
+            <strong>Manual migration does not install drivers inside the guest, shut down VMware for you,
+            automatically start Proxmox, or verify the guest's first boot.</strong>
         </p>
 
-        <h4 class="h6">Before clicking Run Queue</h4>
+        <h4 class="h6">A. Plan and prepare the VMware source</h4>
         <ol>
-            <li>Record the VM's IP configuration, gateway, DNS, VLAN, MTU and MAC addresses where relevant.</li>
-            <li>Prepare the guest with any storage/network drivers required by the Proxmox hardware you selected.</li>
-            <li>For Windows, consider removing VMware Tools before final shutdown if your rollback plan allows it.</li>
-            <li>Shut the VMware VM down cleanly and confirm that it is powered off.</li>
-            <li>Do <strong>not</strong> delete the VMware VM or source files.</li>
-            <li>Add the VM to the BareProx queue and click <strong>Run Queue</strong>.</li>
+            <li>Record the VMware VM name and BIOS/UEFI mode, boot disk and disk order, partition layout, IP addresses,
+                gateways, DNS, VLANs, MTU and applications/services. Back up anything you must be able to recover.</li>
+            <li>Ensure the source storage is accessible from the Proxmox migration host and that the intended
+                NetApp safety snapshot can be taken. Remove/consolidate existing VMware snapshots before queueing.</li>
+            <li>For Windows, keep local administrator/console access available; the first Proxmox boot may have
+                no network until the VirtIO NIC driver is installed. Have a compatible VirtIO driver ISO accessible
+                on Proxmox. For Linux, verify the required disk/NIC drivers are included in the kernel/initramfs.</li>
+            <li>Choose a maintenance window, stop applications cleanly and prepare a rollback plan. Do not delete
+                or unregister the original VMware VM or its disk files.</li>
         </ol>
 
+        <h4 class="h6 mt-4">B. Select Manual and configure the target VM</h4>
+        <ol>
+            <li>Open <a asp-action="Migrate">Migration</a>, scan the shared datastore and select the VMware VM.
+                Choose <strong>Manual</strong> (no automatic Guest Prep steps). Guest credentials are not required
+                to queue Manual migration.</li>
+            <li>On the <strong>VM</strong> tab, review the destination VMID and name, CPU type, memory, sockets,
+                cores, firmware/UEFI and <strong>SCSI Controller</strong>.</li>
+            <li>Under <strong>Proxmox tags</strong>, select existing tags from the destination cluster
+                or type a new one. Templates can include a tag selection. BareProx saves the final
+                choices with each job and applies them when it creates the destination VM in Manual
+                and Automatic migrations. The configured Proxmox account must have
+                <code>VM.Config.Options</code> and permission to assign the selected tags.</li>
+            <li>In <strong>Disks</strong>, select <em>Use existing VMDKs (fast)</em> or an available
+                <em>Convert to QCOW2</em> / <em>Convert to RAW</em> method. Check every boot/data disk,
+                target storage, <strong>Bus</strong> and <strong>Target index / order</strong>.
+                Use a unique address for each disk and keep the correct boot disk first.
+                The available target indices are SATA 0–5, IDE 0–3, VirtIO 0–15 and SCSI 0–30.</li>
+            <li>In <strong>Network</strong>, review every NIC's model, MAC, Proxmox bridge and VLAN.
+                If Windows will get a VirtIO NIC, plan to install its network driver from the console after boot.</li>
+        </ol>
+
+        <p class="small text-muted">
+            <strong>Dynamic manual queue:</strong> Manual jobs consume the same available
+            migration slots as Automatic jobs. <strong>Use existing VMDKs (fast)</strong> does
+            not join a shared clone snapshot wave; it retains its own stopped-VM
+            import checks. <strong>Manual Convert to QCOW2 or RAW</strong> joins
+            the same ONTAP-volume wave and uses the same final snapshot UUID as
+            eligible Automatic clones, while retaining its separate Manual
+            ownership, verified source-off evidence and original cleanup receipts.
+            Manual mode never initiates VMware shutdown or automatic Proxmox
+            destination boot. A Manual failure must not be mistaken for an
+            Automatic guest-preparation completion.
+        </p>
+
+        <h4 class="h6 mt-4">C. Understand Prepare for VirtIO</h4>
+        <p>
+            In Manual mode, the <strong>Prepare for VirtIO</strong> checkbox applies a <em>safe first-boot
+            hardware mapping</em> in the wizard. It does <strong>not</strong> install Windows drivers,
+            run Guest Prep inside VMware, create a temporary driver disk, or automatically convert
+            the SATA boot disk to SCSI after migration. The first listed source disk is treated as
+            the boot disk; verify its identity and the disk order before queueing.
+        </p>
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead class="table-light"><tr><th scope="col">When enabled</th><th scope="col">What BareProx sets</th><th scope="col">Why</th></tr></thead>
+                <tbody>
+                    <tr>
+                        <td>SCSI controller</td>
+                        <td><code>VirtIO SCSI single</code> (<code>virtio-scsi-single</code>)</td>
+                        <td>Configures VirtIO SCSI single for data disks immediately while keeping the boot disk on SATA for the first boot.</td>
+                    </tr>
+                    <tr>
+                        <td>First listed disk (boot disk)</td>
+                        <td><code>sata0</code></td>
+                        <td>Windows normally has an inbox AHCI/SATA driver, making the first boot possible before its VirtIO SCSI boot driver is enabled.</td>
+                    </tr>
+                    <tr>
+                        <td>Additional disks (if present)</td>
+                        <td><code>scsi1</code>, <code>scsi2</code>, etc. on VirtIO SCSI single (preserving disk ID)</td>
+                        <td>The real data disks provide SCSI devices for driver detection, avoiding a dummy test disk on multi-disk VMs.</td>
+                    </tr>
+                    <tr>
+                        <td>All NICs</td>
+                        <td><code>VirtIO</code></td>
+                        <td>Preselects the efficient target NIC model, but Windows might not have networking until the <code>NetKVM</code> driver is installed.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+        <p>
+            The controller, disk bus, target index and NIC model selections are locked while this checkbox is enabled.
+            Turning it off restores the earlier manual hardware choices and disk indices. Prepare for VirtIO supports
+            one SATA boot disk plus up to 30 SCSI data disks (SCSI slots 1–30). Confirm that the first listed disk really contains the
+            operating system; the wizard does not independently infer the boot disk from guest partition metadata.
+        </p>
         <div class="alert alert-warning">
-            <strong>Storage driver warning:</strong>
-            the manual migration wizard supports selecting the target disk bus and index. Make sure the selected bus/controller combination is bootable by the guest.
-            Do not assume a Windows VM can boot with VirtIO SCSI unless the driver is already installed/prepared.
+            <strong>Why SATA first?</strong> A Windows VMware guest can boot on SATA without having a
+            VirtIO SCSI driver enabled for its system volume. Changing the boot disk directly to
+            <code>scsi0</code> on a VirtIO SCSI controller can cause
+            <code>INACCESSIBLE_BOOT_DEVICE</code>. SATA is the compatibility bridge, not the
+            intended long-term storage configuration. On supported modern Linux guests the VirtIO
+            drivers are usually available already, but the initramfs and boot configuration must
+            still be checked.
         </div>
 
-        <h4 class="h6 mt-4">What BareProx does for a manual queue item</h4>
+        <h4 class="h6 mt-4">D. Mount the VirtIO driver ISO when needed</h4>
         <ol>
-            <li><strong>Claims the queued VM</strong> and marks it as processing.</li>
-            <li><strong>Creates a VMID-specific NetApp migration snapshot</strong> immediately before the import.</li>
-            <li><strong>Validates VMID and name</strong> and confirms the VMID is free on Proxmox.</li>
-            <li><strong>Selects the latest common Q35 machine type</strong> supported by the selected Proxmox cluster.</li>
-            <li><strong>Copies and rewrites each VMDK descriptor</strong> so it points to the absolute VMware <code>-flat.vmdk</code> path visible from Proxmox.</li>
-            <li><strong>Writes the Proxmox VM configuration</strong> with CPU, memory, OS type, disks, NICs, bridge/VLAN information and boot order.</li>
-            <li><strong>Optionally adds the manual VirtIO helper disk</strong> when <em>Prepare for VirtIO</em> is selected.</li>
-            <li><strong>Optionally mounts a VirtIO ISO</strong> when configured.</li>
-            <li><strong>Adds <code>efidisk0</code></strong> for UEFI VMs.</li>
-            <li>Marks the queue item <code>Done</code> when the import preparation has completed successfully.</li>
+            <li>In General, select <strong>Mount VirtIO drivers ISO</strong> and choose a driver ISO from
+                the discovered Proxmox ISO list, if you need Windows VirtIO SCSI, network or QEMU Guest Agent drivers.</li>
+            <li>Ensure the chosen ISO contains signed drivers appropriate for the guest's Windows release.
+                An ISO being mounted does <strong>not</strong> install the drivers by itself.</li>
+            <li>After first Proxmox boot, use the console to run a suitable VirtIO guest-tools installer
+                or Device Manager's driver installation, including <code>vioscsi</code> for SCSI
+                and <code>NetKVM</code> for the VirtIO NIC. Install/enable QEMU Guest Agent separately
+                if required. Reboot when requested before changing the boot disk controller.</li>
         </ol>
 
-        <p class="mb-0">
-            Manual mode does <strong>not</strong> automatically start and verify the guest. Continue with the post-migration checks below.
+        <h4 class="h6 mt-4">E. Shut down VMware and run the Manual queue</h4>
+        <ol>
+            <li>Finish reviewing all disks, their index/order, the selected boot disk and network mapping.
+                Click <strong>Add to queue</strong>.</li>
+            <li>Shut down the VMware source <strong>yourself</strong> and verify it is powered off in the VMware console.
+                If BareProx has no vCenter connection configured, Manual migration checks fresh datastore lock
+                evidence for the exact source before proceeding. Lock absence alone does not prove the VM is off.</li>
+            <li>Click <strong>Run Queue</strong>. BareProx checks original source/target identities and
+                availability, and acquires the required migration/ONTAP safety ownership.</li>
+            <li>Depending on the selected disk method, BareProx prepares the ONTAP snapshot,
+                rewrites existing VMDK descriptors or publishes converted QCOW2/RAW images,
+                creates the stopped Proxmox VM and configures disks/NICs/EFI and a selected VirtIO ISO.
+                A successful Manual <code>Done</code> means the disk/configuration import succeeded;
+                it <strong>does not mean Windows/Linux has booted or been verified</strong>.</li>
+            <li>Inspect the VM's <strong>Hardware</strong> and <strong>Options &rarr; Boot Order</strong>
+                in Proxmox before manually starting it. Never run VMware and Proxmox against the
+                same original writable disk data at the same time.</li>
+        </ol>
+
+        <h4 class="h6 mt-4">F. First boot on SATA — install and verify guest drivers</h4>
+        <ol>
+            <li>Start the stopped Proxmox VM manually and use the <strong>Proxmox console</strong>.
+                Confirm the expected OS and boot volume load from the SATA controller.</li>
+            <li>For Windows, install the VirtIO SCSI and network drivers from the mounted ISO.
+                Check Device Manager for driver errors; configure and test networking.
+                For VMs with additional disks, those disks already use the VirtIO SCSI controller:
+                confirm Windows detects them and that the <code>vioscsi</code> driver is loaded before
+                moving the boot disk. For a one-disk VM there is no real SCSI data disk to trigger
+                detection; single-disk VMDK/RAW manual imports use the existing temporary
+                1 GiB SCSI dummy disk flow when Prepare for VirtIO is selected. Remove the
+                temporary disk after the driver and boot-disk controller change are verified.
+                For native QCOW2, do not add an untracked disk to the protected destination.</li>
+            <li>For Linux, verify the VirtIO SCSI module and initramfs contain the required driver
+                and confirm the expected root filesystem, network configuration and bootloader before remapping.</li>
+            <li>Verify all data volumes, especially the already-SCSI data disks, and the guest's ability to restart cleanly while the boot disk still uses SATA.
+                Do not remove source disks, snapshots or the ISO prematurely.</li>
+        </ol>
+
+        <h4 class="h6 mt-4">G. Remap SATA disks to VirtIO SCSI — why and how</h4>
+        <p>
+            Once the required driver is installed and independently verified, move to the recommended
+            <strong>VirtIO SCSI single</strong> controller. Unlike emulated SATA, VirtIO SCSI is a
+            paravirtualized storage interface with lower emulation overhead and can use dedicated
+            I/O threads when supported and enabled in Proxmox. This may improve latency and throughput,
+            especially on busy or multi-disk VMs. It is a <strong>controller change</strong>, not
+            necessarily a disk-format conversion or movement to a different datastore.
         </p>
+        <ol>
+            <li><strong>Shut down the Proxmox VM cleanly.</strong> Confirm it is stopped; keep your
+                recovery snapshot and original VMware files intact.</li>
+            <li>Open <strong>Hardware</strong>. Verify that <strong>SCSI Controller</strong> is set
+                to <strong>VirtIO SCSI single</strong>.</li>
+            <li>Select the existing <strong>SATA boot disk</strong> (often <code>sata0</code>)
+                and use <strong>Detach</strong>. The disk should appear as an
+                <strong>Unused Disk</strong>. <strong>Do not choose Delete/Remove with data deletion,
+                and do not create a new empty replacement boot disk.</strong></li>
+            <li>Open the <strong>Unused Disk</strong> and reattach that same disk as
+                <strong>SCSI</strong>, normally <code>scsi0</code>. Preserve the existing
+                backing volume/image and all other disk settings unless you intentionally change them.</li>
+            <li>Additional disks were already imported as SCSI when Prepare for VirtIO was used;
+                do not detach or remap them again. For a manually customized mapping, review each
+                disk-to-volume association and stable boot order. Set <strong>Options &rarr; Boot Order</strong> to the
+                newly attached boot disk, normally <code>scsi0</code>. Review the BIOS/UEFI configuration.</li>
+            <li>Start the VM and confirm it boots and can access every data volume. If Windows reports
+                <code>INACCESSIBLE_BOOT_DEVICE</code>, do not repeatedly boot or attempt random repairs:
+                power off, restore the previous SATA attachment/boot order and resolve the storage-driver
+                issue before trying again.</li>
+            <li>After successful SCSI boot, validate services and networking, then remove any
+                <em>temporary test disk</em> (if the single-disk VMDK/RAW import created one) and unmount the driver ISO when they are no longer required.
+                Do not remove a production disk by mistake.</li>
+        </ol>
+
+        <div class="alert alert-info">
+            <strong>Important distinction:</strong> Switching <code>sata0</code> to
+            <code>scsi0</code> changes the virtual bus and guest driver requirement.
+            Choosing <em>Convert to QCOW2</em> or <em>Convert to RAW</em> changes the
+            on-disk image format. These are separate decisions. You can perform the SATA-to-SCSI
+            controller change without converting the image format, provided the image/volume is
+            supported by the selected Proxmox storage.
+        </div>
+
+        <h4 class="h6 mt-4">H. Final checks and retirement of VMware</h4>
+        <ol class="mb-0">
+            <li>Verify boot order and disk enumeration, applications, services, guest agent,
+                network routes, static IP/DNS and firewall configuration after the controller change.</li>
+            <li>If using existing VMware VMDK backing files, plan a controlled move to final Proxmox
+                storage/image format after guest verification. Do not delete the source VMDKs or
+                safety snapshots before the new standalone disks have been verified.</li>
+            <li>Confirm monitoring and backup policies work on the migrated Proxmox VM.
+                Retain the powered-off VMware source and ONTAP safety snapshot until acceptance
+                and the agreed recovery window have ended.</li>
+        </ol>
     </div>
 </section>
 
@@ -409,19 +773,23 @@
 
         <h4 class="h6">Concurrency</h4>
         <ul>
-            <li><strong>Maximum parallel migrations:</strong> number of manual workers, and separately the maximum number of automatic staging workers.</li>
-            <li><strong>Maximum parallel automated cutovers:</strong> limits the disruptive automatic GuestPrep shutdown/import/start path.</li>
-            <li>Automatic staging and cutover form a pipeline: a staged VM can enter cutover immediately while other VMs are still staging.</li>
+            <li><strong>Maximum parallel migrations</strong> sets the number of slots shared by RAW/QCOW2 and existing-VMDK jobs, from 1 to 50. Up to 22 parallel migrations have been tested in the lab; higher values remain available but are untested and show a warning.</li>
+            <li><strong>Shared native wave</strong> includes slot-owning RAW/QCOW2 jobs until their preparation checkpoint is complete. The surviving members then proceed to cutover.</li>
+            <li><strong>ONTAP per-volume barrier:</strong> powered-off source VMs sharing one ONTAP volume must all reach the verified cohort before the shared snapshot can be taken.</li>
             <li>Concurrency settings are read when a migration run begins; changing them does not reshape workers already running.</li>
         </ul>
 
         <h4 class="h6 mt-4">What Run Queue will start</h4>
+        <p>Before starting the queue or including more source VMs, stop their critical application services
+            and disable automatic startup. Re-enable the services after verifying the migrated VMs in Proxmox.</p>
         <ul>
             <li>Manual items in <code>Queued</code>.</li>
             <li>Automatic items in <code>AutomationPending</code>.</li>
             <li>Automatic items already in <code>AutomationStaged</code> when intentionally waiting for cutover.</li>
             <li><strong>Failed items are terminal and are not automatically restarted by Run Queue.</strong></li>
         </ul>
+
+        <p>Timeout and Resume events are recorded as warnings in the VM log. A migration that completes all checks successfully shows <strong>Done</strong>.</p>
 
         <h4 class="h6 mt-4">Removing queue entries</h4>
         <p>
@@ -436,20 +804,25 @@
         <h4 class="h6 mt-4">Common automatic statuses</h4>
         <div class="table-responsive">
             <table class="table table-sm align-middle mb-0">
-                <thead class="table-light"><tr><th>Status</th><th>Meaning</th></tr></thead>
+                <thead class="table-light"><tr><th scope="col">Status</th><th scope="col">Meaning</th></tr></thead>
                 <tbody>
                     <tr><td><code>AutomationPending</code></td><td>Queued and waiting for Run Queue.</td></tr>
                     <tr><td><code>Staging</code></td><td>Safety snapshot and GuestPrep file staging are in progress.</td></tr>
                     <tr><td><code>Staged</code></td><td>Files are staged and the VM is waiting for an available cutover worker.</td></tr>
-                    <tr><td><code>Guest prep / Preparing guest</code></td><td>VirtIO, QGA, network mapping and first-boot preparation are being applied while VMware is still running.</td></tr>
+                    <tr><td><code>Guest prep / Preparing guest</code></td><td>Windows VirtIO/QGA or Linux QGA, boot and network preparation is running on the powered-on VMware source.</td></tr>
+                    <tr><td><code>Waiting for VM shutdown</code></td><td>Guest Prep has reached the shutdown phase. BareProx is waiting for VMware to confirm power-off.</td></tr>
+                    <tr><td><code>VMware VM powered off</code></td><td>BareProx has verified that the source VM is off.</td></tr>
+                    <tr><td><code>VMware VM powered off · X/Y VMs prepared in this wave</code></td><td>The count shows verified shutdowns among conversion jobs in the same ONTAP volume group.</td></tr>
                     <tr><td><code>Cutover / Waiting for shutdown</code></td><td>Final GuestPrep is removing VMware components and waiting for VMware to power off.</td></tr>
-                    <tr><td><code>Preparing import / Importing into Proxmox</code></td><td>Reuses the existing pre-staging safety snapshot; no second snapshot is taken. Proxmox VM creation and disk import are running.</td></tr>
-                    <tr><td><code>Paused — waiting for shutdown</code></td><td>The configured VMware shutdown wait expired. Review the VMware console, then choose Continue or Cancel in the queue. No Proxmox import has started.</td></tr>
-                    <tr><td><code>Rechecking shutdown</code></td><td>Continue was chosen. BareProx rechecks power for another 15 minutes without repeating GuestPrep.</td></tr>
+                    <tr><td><code>Preparing import / Importing into Proxmox</code></td><td>Legacy import reuses the pre-staging ONTAP safety snapshot; native QCOW2 conversion uses the final powered-off ONTAP cutover snapshot. Proxmox VM creation and disk import are running.</td></tr>
+                    <tr><td><code>Paused — waiting for shutdown</code></td><td>The original VMware shutdown wait expired. Inspect the VMware console; Resume checks power again without replaying GuestPrep or shutdown.</td></tr>
+                    <tr><td><code>Paused — APT lock</code></td><td>On supported Ubuntu/Debian, the original worker detected an APT/dpkg lock before the mutating Guest Prep process started. Resume rechecks that same live worker; it cannot restart a failed historical attempt.</td></tr>
+                    <tr><td><code>Rechecking shutdown</code></td><td>Resume was chosen. BareProx rechecks power within the configured shutdown wait without repeating the original GuestPrep/shutdown.</td></tr>
                     <tr><td><code>Cancelled</code></td><td>Remaining BareProx migration steps stopped by the operator; an already-requested Windows shutdown may still complete.</td></tr>
                     <tr><td><code>Starting / Verifying boot</code></td><td>Proxmox VM has been created and BareProx is waiting for QEMU Guest Agent.</td></tr>
                     <tr><td><code>Verifying guest</code></td><td>BareProx is checking the post-migration Windows first-boot result.</td></tr>
                     <tr><td><code>Done</code></td><td>Automatic guest verification passed, or the manual import preparation completed.</td></tr>
+                    <tr><td><code>Done with warnings</code></td><td>The migration reached its completed <code>Done</code> state, but the verified terminal <code>Finished</code> receipt recorded warnings, or Windows first-boot evidence reported a remaining issue. Review the VM's Logs for details. This is not a failed migration, and background ONTAP snapshot cleanup is tracked separately.</td></tr>
                     <tr><td><code>* failed</code></td><td>Terminal failure. Inspect logs and both hypervisors before recovery or removal.</td></tr>
                 </tbody>
             </table>
@@ -464,9 +837,58 @@
     </div>
 </section>
 
+<section id="revert" class="card mb-4 border-warning">
+    <div class="card-header bg-warning bg-opacity-10">
+        <h3 class="h5 mb-0">Revert — restore the original VMware source from ONTAP</h3>
+    </div>
+    <div class="card-body">
+        <p>
+            <strong>Revert is an explicit recovery operation, not automatic rollback.</strong>
+            For an eligible <code>Done</code> or <code>Failed</code> migration, it can restore
+            the recorded original VMware VMX and non-runtime VM files from the
+            <strong>initial pre-migration ONTAP safety snapshot</strong>. It does not use
+            the temporary powered-off cutover snapshot as the original recovery point.
+            The safety snapshot is <strong>crash-consistent</strong>, not proof of an
+            application-consistent restore.
+        </p>
+        <h4 class="h6">Before Revert becomes available</h4>
+        <ul>
+            <li>A complete, single migration source-file manifest and the exact original ONTAP snapshot UUID must still be present and match the original volume and cluster.</li>
+            <li>The snapshot must reside on a compatible <strong>ONTAP FlexVol</strong>. FlexGroup volumes are not supported by this Revert operation.</li>
+            <li>The original VMware VM must be verified <code>POWERED_OFF</code> or absent from the original vCenter inventory. For an absent VM, confirm full inventory visibility and that no other ESXi host or vCenter is using the files; do not register it during Revert.</li>
+            <li>Revert recreates missing parent directories verified against the safety snapshot under its recovery journal. If the VMware VM was deleted or unregistered, manually register the restored VMX after successful Revert and verify disk attachments before powering on.</li>
+            <li>The migrated VMID must be confirmed <strong>absent</strong> on its original Proxmox cluster; check/remove the Proxmox VM and HA resource yourself only after reviewing its current state and data.</li>
+            <li>No competing migration, cutover or recovery owner may be active. An interrupted earlier Revert must pass its separate recovery checks before a supervised staging-only retry is allowed.</li>
+        </ul>
+        <p>Revert becomes available after the active migration run has finished and released its ownership.
+            BareProx must also verify the original safety snapshot on ONTAP.</p>
+        <h4 class="h6 mt-3">How to use Revert</h4>
+        <ol>
+            <li>Open the <strong>Migration</strong> queue and locate an eligible <code>Done</code> or <code>Failed</code> item. Choose <strong>Revert</strong> when it is offered.</li>
+            <li>Review the read-only checklist: VMware source power, destination VMID absence, exact source files and ONTAP snapshot identity. If a check fails, resolve it manually before proceeding.</li>
+            <li>Review the original snapshot and affected files, then type <strong>YES</strong> to confirm the guarded operation.</li>
+            <li>If ONTAP is still splitting file clones on the source volume, the Revert dialog shows the pending count. BareProx waits for the splits to finish before staging any files.</li>
+            <li>BareProx stages and verifies the original non-runtime snapshot files, temporarily preserves existing originals, and publishes the restored files. Only after verification does it remove temporary recovery copies and files or empty directories not needed by the restored snapshot inventory inside the dedicated VM folder. It does not sweep external disk folders. Keep independent backups of post-snapshot data. Confirm no other VM uses the folder or its files. Unexpected paths, links, lock artifacts and changed inventory block cleanup. The VMware source stays powered off or unregistered.</li>
+            <li>Review the Revert progress and full queue logs. Verify VMware disk/configuration integrity and application state before deciding whether and when to power the source VM on yourself.</li>
+        </ol>
+        <div class="alert alert-warning mb-0">
+            <strong>Important:</strong> Revert changes the original VMware source files; it does not
+            delete the Proxmox VM for you, automatically power VMware on, undo configuration changes
+            outside the recorded source files, or guarantee zero data loss. If a clone, rename or
+            publish step fails or its result is unknown, the recovery lease and journal are retained.
+            <strong>Do not click Revert again blindly, clear the lease, or delete staged/preserved files.</strong>
+            A supervised restart is only supported for an earlier staging-only attempt with
+            verified terminal clone jobs and no original-file changes.
+        </div>
+    </div>
+</section>
+
 <section id="admin-controls" class="card mb-4">
     <div class="card-body">
         <h3 class="h5 card-title">8. Administrative controls: Clear queue and Disable Migration</h3>
+        <p><strong>Remove</strong> on an individual migration can also delete its original ONTAP safety snapshot.
+            The checkbox is selected for clean completions. To keep the recovery point, clear the checkbox.
+            Snapshot cleanup runs in the background.</p>
         <p>
             <strong>Clear queue</strong> deletes stored migration queue entries while keeping the migration settings.
             <strong>Disable Migration</strong> is a more comprehensive cleanup: it deletes the queue and saved
@@ -621,7 +1043,7 @@
         <p>Automatic migration writes files inside the Windows guest as well as event logs in BareProx. The paths below are on the <strong>VM itself</strong>, both while it is on VMware and after first boot on Proxmox.</p>
         <div class="table-responsive">
             <table class="table table-sm align-middle">
-                <thead class="table-light"><tr><th>Location on Windows guest</th><th>Purpose</th></tr></thead>
+                <thead class="table-light"><tr><th scope="col">Location on Windows guest</th><th scope="col">Purpose</th></tr></thead>
                 <tbody>
                     <tr><td><code>C:\ProgramData\BareProx\PostMigration\first-boot.log</code></td><td>Persistent first-boot activity log, including each cleanup/verification stage and final success or failure. Start here if guest verification is slow or fails.</td></tr>
                     <tr><td><code>C:\ProgramData\BareProx\PostMigration\status.json</code></td><td>Machine-readable first-boot state. BareProx verifies that <code>Stage</code> is <code>complete</code> and <code>Success</code> is <code>true</code>.</td></tr>
@@ -789,15 +1211,23 @@ Get-ChildItem 'C:\ProgramData\BareProx\PostMigration\Archive' -Directory -ErrorA
 
         <div class="table-responsive">
             <table class="table table-sm align-middle">
-                <thead class="table-light"><tr><th>Symptom</th><th>What to check</th></tr></thead>
+                <thead class="table-light"><tr><th scope="col">Symptom</th><th scope="col">What to check</th></tr></thead>
                 <tbody>
                     <tr>
                         <td>Automatic migration is not offered</td>
-                        <td>Confirm Windows Server 2016/2019/2022/2025, 64-bit identification, source powered on, VMware Tools running, and snapshot state clear. Server 2012 R2 and older are manual-only.</td>
+                        <td>Confirm Windows Server 2012 R2/2016/2019/2022/2025 or an <a href="#supported-linux">explicitly supported Linux release</a>, source powered on, VMware Tools/open-vm-tools running, verified guest credentials and root/sudo permissions, and clear VMware snapshot state. Older Windows and unlisted Linux versions require Manual migration.</td>
                     </tr>
                     <tr>
                         <td>Guest credential verification fails</td>
-                        <td>Verify vCenter settings, VMware Tools/Guest Operations, Windows credentials and that the selected VM identity is correct.</td>
+                        <td>Verify vCenter settings, VMware Tools/open-vm-tools and Guest Operations, the Windows or Linux username/password, and the selected VM identity. Linux also needs appropriate sudo/root access.</td>
+                    </tr>
+                    <tr>
+                        <td>VMware VM powered off with a wave count</td>
+                        <td>The source is off. Check the other VMs in the group for shutdown delays. Open <strong>Logs</strong> for the power-off checkpoint.</td>
+                    </tr>
+                    <tr>
+                        <td>Revert is unavailable or fails review</td>
+                        <td>Use the <a href="#revert">Revert checklist</a>. Confirm the original FlexVol safety snapshot still exists, original VMware source is powered off, target Proxmox VMID is absent, original manifest matches, and no active/uncertain recovery ownership remains. Never bypass a failed check.</td>
                     </tr>
                     <tr>
                         <td>Staging fails</td>
@@ -805,7 +1235,7 @@ Get-ChildItem 'C:\ProgramData\BareProx\PostMigration\Archive' -Directory -ErrorA
                     </tr>
                     <tr>
                         <td>GuestPrep takes a long time</td>
-                        <td>Check the configurable GuestPrep and VMware shutdown timeouts in Migration Settings (defaults: 35 and 15 minutes). A VMware shutdown timeout pauses the VM for an operator decision.</td>
+                        <td>Check the configurable GuestPrep and VMware shutdown timeouts in Migration Settings. For Ubuntu/Debian QGA installation, an <code>unattended-upgrades</code> APT/dpkg lock may cause a bounded wait and, before GuestPrep starts, a resumable live-worker pause. Inspect Logs before requesting stop; shutdown timeouts do not authorize replaying a one-way command.</td>
                     </tr>
                     <tr>
                         <td>VMware remains on “Preparing Windows”</td>

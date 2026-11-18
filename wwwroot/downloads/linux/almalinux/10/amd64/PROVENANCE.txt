@@ -1,0 +1,7 @@
+Distro: almalinux 10
+Vendor signing key fingerprint: EE6DB7B98F5BF5EDD9DA0DE5DEE5C11CC2A1E572
+Signing key source: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-10
+Official repository URLs:
+https://repo.almalinux.org/almalinux/10/BaseOS/x86_64/os/
+https://repo.almalinux.org/almalinux/10/AppStream/x86_64/os/
+WSL download only; review target dependencies and redistribution license.

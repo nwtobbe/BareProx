@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Data.Common;
@@ -34,8 +33,7 @@ namespace BareProx.Services.Interceptors
             {
                 using var cmd = connection.CreateCommand();
                 cmd.CommandText = @"
-                    PRAGMA journal_mode = WAL;
-                    PRAGMA busy_timeout = 5000;
+                    PRAGMA busy_timeout = 30000;
                 ";
 
                 try

@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,31 +18,67 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using BareProx.Data;
 using BareProx.Models;
 using BareProx.Services.Netapp;
+using BareProx.Services.Notifications;
 using Microsoft.EntityFrameworkCore;
 
 namespace BareProx.Services
 {
     public class NetappVolumeService : INetappVolumeService
     {
+        private const double SecondaryCapacityWarningPercent = 98;
         private readonly ApplicationDbContext _context;
         private readonly INetappAuthService _authService;
         private readonly ILogger<NetappVolumeService> _logger;
+        private readonly SystemAlertService _alerts;
+        // The service is scoped to an inventory/health pass or a request.
+        // Avoid retrying an inaccessible cluster endpoint for every selected volume.
+        private readonly HashSet<int> _uuidBackfillAttempts = new();
+
+        private async Task TryBackfillClusterUuidAsync(NetappController controller,
+            HttpClient http, string baseUrl, CancellationToken ct)
+        {
+            if (controller.ClusterUuid != null || !_uuidBackfillAttempts.Add(controller.Id))
+                return;
+
+            try
+            {
+                var uuid = await NetappClusterIdentity.ReadAsync(http, baseUrl, ct);
+                if (!uuid.HasValue) return;
+                var value = uuid.Value.ToString("D");
+
+                // Compare-and-set: never replace an established UUID, or attach
+                // an observation from a connection that has since been edited.
+                var updated = await _context.NetappControllers
+                    .Where(c => c.Id == controller.Id && c.ClusterUuid == null &&
+                        c.IpAddress == controller.IpAddress && c.Username == controller.Username &&
+                        c.PasswordHash == controller.PasswordHash)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(c => c.ClusterUuid, value), ct);
+                if (updated != 0)
+                    _logger.LogInformation("Backfilled ONTAP cluster identity for controller {Id}.", controller.Id);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // Optional identity discovery must not break existing inventory or health checks.
+                _logger.LogDebug("ONTAP cluster identity backfill deferred for controller {Id} ({ErrorType}).",
+                    controller.Id, ex.GetType().Name);
+            }
+        }
 
         public NetappVolumeService(
             ApplicationDbContext context,
             INetappAuthService authService,
-            ILogger<NetappVolumeService> logger)
+            ILogger<NetappVolumeService> logger, SystemAlertService alerts)
         {
             _context = context;
             _authService = authService;
             _logger = logger;
+            _alerts = alerts;
         }
 
         private static IEnumerable<string> ReadServices(JsonElement lif)
@@ -132,6 +168,7 @@ namespace BareProx.Services
                     vservers.Add(vdto);
                 }
 
+                await TryBackfillClusterUuidAsync(controller, http, baseUrl, ct);
                 _logger.LogInformation("Fetched {Count} SVMs.", vservers.Count);
                 return vservers;
             }
@@ -239,6 +276,8 @@ namespace BareProx.Services
                     _logger.LogWarning("Interface list failed: {Status} {Body}", lifResp.StatusCode, lifJson);
                     lifResp.EnsureSuccessStatusCode();
                 }
+
+                await TryBackfillClusterUuidAsync(controller, http, baseUrl, ct);
 
                 var svmToIps = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
                 using (var lifDoc = JsonDocument.Parse(lifJson))
@@ -464,6 +503,7 @@ namespace BareProx.Services
                 volResp.EnsureSuccessStatusCode();
             }
 
+            await TryBackfillClusterUuidAsync(controller, http, baseUrl, ct);
             using var volDoc = JsonDocument.Parse(volBody);
             var root = volDoc.RootElement;
 
@@ -720,6 +760,7 @@ namespace BareProx.Services
                     });
                 }
 
+                await TryBackfillClusterUuidAsync(controller, httpClient, baseUrl, ct);
                 _logger.LogInformation("Listed {Count} volumes.", result.Count);
                 return result;
             }
@@ -942,7 +983,7 @@ namespace BareProx.Services
             var selectedVolumes = await _context.SelectedNetappVolumes
                 .AsNoTracking()
                 .Where(v => v.Disabled != true && !string.IsNullOrWhiteSpace(v.Uuid))
-                .Select(v => new { v.NetappControllerId, v.Uuid })
+                .Select(v => new { v.NetappControllerId, v.Uuid, v.VolumeName })
                 .ToListAsync(ct);
 
             _logger.LogInformation("Syncing {Count} selected volumes.", selectedVolumes.Count);
@@ -953,9 +994,32 @@ namespace BareProx.Services
                 {
                     await SyncSelectedVolumesAsync(v.NetappControllerId, v.Uuid, ct);
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Failed to sync volume {Uuid} for controller {Controller}.", v.Uuid, v.NetappControllerId);
+                    _alerts.Observe($"ontap-volume:{v.NetappControllerId}:{v.Uuid}", AlertSeverity.Error,
+                        "ONTAP volume check failed", $"BareProx could not check selected volume {v.VolumeName} on controller {v.NetappControllerId}.");
+                }
+            }
+
+            // The hourly collector also covers controllers without selected
+            // volumes (or where the volume check could not establish identity).
+            var unknownControllers = await _context.NetappControllers.AsNoTracking()
+                .Where(c => c.ClusterUuid == null).OrderBy(c => c.Id).ToListAsync(ct);
+            foreach (var controller in unknownControllers)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (_uuidBackfillAttempts.Contains(controller.Id)) continue;
+                try
+                {
+                    using var http = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
+                    await TryBackfillClusterUuidAsync(controller, http, baseUrl, ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    _logger.LogDebug("ONTAP identity probe deferred for controller {Id} ({ErrorType}).",
+                        controller.Id, ex.GetType().Name);
                 }
             }
         }
@@ -989,7 +1053,8 @@ namespace BareProx.Services
             var httpClient = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
             baseUrl = EnsureSlash(baseUrl);
 
-            var url = $"{baseUrl}storage/volumes/{volumeUuid}?fields=space,nas.export_policy.name,snapshot_locking_enabled";
+            var alertKey = $"ontap-volume:{controllerId}:{volumeUuid}";
+            var url = $"{baseUrl}storage/volumes/{volumeUuid}?fields=state,space,nas.export_policy.name,snapshot_locking_enabled";
             _logger.LogDebug("Sync GET: {Url}", url);
 
             using var resp = await httpClient.GetAsync(url, ct);
@@ -1008,11 +1073,15 @@ namespace BareProx.Services
                     selected.ExportPolicyName = null;
                     selected.SnapshotLockingEnabled = null;
                     await _context.SaveChangesAsync(ct);
+                    _alerts.Observe(alertKey, AlertSeverity.Error, "ONTAP volume missing",
+                        $"ONTAP returned 404 for selected volume {selected.VolumeName} on controller {controllerId}.");
                     return;
                 }
 
                 resp.EnsureSuccessStatusCode(); // throw for other errors
             }
+
+            await TryBackfillClusterUuidAsync(controller, httpClient, baseUrl, ct);
 
             var json = await resp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(json);
@@ -1057,6 +1126,26 @@ namespace BareProx.Services
                         : (bool?)null;
 
             await _context.SaveChangesAsync(ct);
+            if (root.TryGetProperty("state", out var stateProperty) && stateProperty.ValueKind == JsonValueKind.String &&
+                stateProperty.GetString() is string state && state.Length > 0)
+            {
+                if (!string.Equals(state, "online", StringComparison.OrdinalIgnoreCase))
+                    _alerts.Observe(alertKey, AlertSeverity.Error, "ONTAP volume not online",
+                        $"Selected volume {selected.VolumeName} on controller {controllerId} is {state}.");
+                else if (selected.SpaceSize is long size && size > 0 && selected.SpaceUsed is long used && used >= 0)
+                {
+                    var percent = 100.0 * used / size;
+                    var capacityWarning = controller.IsPrimary
+                        ? percent > SystemAlertService.CapacityWarningPercent
+                        : percent >= SecondaryCapacityWarningPercent;
+                    if (capacityWarning)
+                        _alerts.Observe(alertKey, AlertSeverity.Warning, "ONTAP volume capacity warning",
+                            $"Selected volume {selected.VolumeName} on controller {controllerId} is {percent:F1}% used.");
+                    else
+                        _alerts.Clear(alertKey);
+                }
+            }
+
             _logger.LogInformation("Synced selected volume {Uuid}.", volumeUuid);
         }
 

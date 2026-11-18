@@ -1,15 +1,25 @@
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
 html {
   font-size: 14px;
-}
-
-@media (min-width: 768px) {
-  html {
-    font-size: 16px;
-  }
-}
-
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
 }
 
 html {
@@ -17,6 +27,83 @@ html {
   min-height: 100%;
 }
 
-body {
-  margin-bottom: 60px;
+/*
+ * BareProx migration source inventory popovers (disks and NICs).
+ * Bootstrap places these popovers directly in <body>, outside the table.
+ * Scope the theme to the existing customClass in Migrate.cshtml.
+ * Reuse the application palette rather than Bootstrap's light defaults.
+ */
+.app-shell .popover.migration-inventory-popover {
+  --bs-popover-max-width: min(410px, calc(100vw - 32px));
+  --bs-popover-bg: var(--app-panel, #18283b);
+  --bs-popover-border-color: var(--app-line, #33465d);
+  --bs-popover-header-bg: #203650;
+  --bs-popover-header-color: var(--app-ink, #e6edf7);
+  --bs-popover-body-color: var(--app-ink, #e6edf7);
+  --bs-popover-header-border-color: var(--app-line, #33465d);
+
+  max-width: var(--bs-popover-max-width);
+  background-color: var(--bs-popover-bg);
+  color: var(--app-ink, #e6edf7);
+  border: 1px solid var(--app-line, #33465d);
+  border-radius: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .4);
+  overflow: visible; /* Leave the directional arrow visible. */
+}
+
+.app-shell .migration-inventory-popover .popover-header {
+  background-color: #203650;
+  color: var(--app-ink, #e6edf7);
+  border-bottom: 1px solid var(--app-line, #33465d);
+  border-radius: 9px 9px 0 0;
+  padding: .7rem .9rem;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.app-shell .migration-inventory-popover .popover-body {
+  max-height: 55vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding: .75rem .9rem;
+  color: var(--app-ink, #e6edf7);
+  line-height: 1.5;
+  scrollbar-color: var(--app-line, #33465d) var(--app-panel, #18283b);
+}
+
+.app-shell .migration-inventory-popover .popover-body .fw-semibold {
+  color: var(--app-ink, #e6edf7);
+}
+
+.app-shell .migration-inventory-popover .popover-body .text-muted {
+  color: var(--app-muted, #9caec6) !important;
+}
+
+.app-shell .migration-inventory-popover .popover-body .border-top {
+  border-color: var(--app-line, #33465d) !important;
+  margin-top: .4rem;
+  padding-top: .65rem !important;
+}
+
+/* Per-NIC MAC controls on the migration import pages. */
+.migration-mac-picker {
+  display: grid;
+  grid-template-columns: 6.5rem auto;
+  justify-content: start;
+  align-items: center;
+  gap: .5rem;
+  white-space: nowrap;
+}
+
+.migration-mac-picker > .form-control {
+  font-family: var(--bs-font-monospace, monospace);
+  width: calc(17ch + 1.25rem);
+}
+
+/* Bootstrap floating-label fields (including Identity's built-in Email page):
+   the application theme sets a visible placeholder color, which otherwise
+   draws placeholder text underneath the resting floating label. */
+.app-shell .form-floating > .form-control:not(:focus)::placeholder {
+  color: transparent !important;
 }

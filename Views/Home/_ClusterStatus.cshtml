@@ -1,0 +1,127 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model IReadOnlyList<DashboardCluster>
+@inject BareProx.Services.IAppTimeZoneService AppTimeZoneService
+@{
+    var now = DateTime.UtcNow;
+    string Percent(double? value) => value is double percent ? $"{percent:0.0}%" : "—";
+    string Uptime(long? value)
+    {
+        if (value is not long seconds || seconds < 0) return "—";
+        var time = TimeSpan.FromSeconds(seconds);
+        return time.Days > 0 ? $"{time.Days}d {time.Hours}h" : $"{time.Hours}h {time.Minutes}m";
+    }
+}
+
+    <section class="mb-4" aria-labelledby="clusterStatusTitle">
+        <h2 class="h5 mb-3" id="clusterStatusTitle">Proxmox cluster status</h2>
+        @if (Model.Count == 0)
+        {
+            <p class="text-muted">No Proxmox cluster configured.</p>
+        }
+        @foreach (var cluster in Model)
+        {
+            var status = cluster.Status;
+            var checkedOnce = status is not null && status.LastStatus is not (null or "configured");
+            var stale = checkedOnce && now - status!.LastCheckedUtc > TimeSpan.FromSeconds(45);
+            var reachable = checkedOnce && status!.LastStatus is not ("Unreachable" or "Error")
+                && status.TotalHostCount > 0;
+            var health = !checkedOnce ? "Awaiting first check"
+                : stale ? "Status stale"
+                : !reachable ? "Unreachable"
+                : !status!.HasQuorum ? "No quorum"
+                : status!.OnlineHostCount < status.TotalHostCount ? "Degraded"
+                : cluster.Nodes.Any(node => node.Status is { LastStatus: "maintenance" or "maintenance-requested" } &&
+                    node.Status.LastCheckedUtc >= status.LastCheckedUtc) ? "Maintenance" : "Healthy";
+            var badge = health switch
+            {
+                "Healthy" => "dashboard-status-success",
+                "Degraded" or "Maintenance" or "Status stale" => "dashboard-status-warning",
+                "Unreachable" or "No quorum" => "dashboard-status-danger",
+                _ => ""
+            };
+            var quorum = reachable && !stale ? (status!.HasQuorum ? "Present" : "Lost") : "Unknown";
+            <article class="card mb-3">
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h3 class="h6 mb-0">@cluster.Name <span class="badge dashboard-status ms-1 @badge">@health</span></h3>
+                    @if (checkedOnce)
+                    {
+                        <small class="text-muted">
+                            Last checked @AppTimeZoneService.ConvertUtcToApp(status!.LastCheckedUtc).ToString("yyyy-MM-dd HH:mm:ss")
+                        </small>
+                    }
+                </div>
+                <dl class="d-flex flex-wrap gap-4 px-3 py-3 mb-0">
+                    <div><dt class="small text-muted">Quorum</dt><dd class="mb-0 fw-semibold">@quorum</dd></div>
+                    <div>
+                        <dt class="small text-muted">Nodes online</dt>
+                        <dd class="mb-0 fw-semibold">@(reachable && !stale ? $"{status!.OnlineHostCount} / {status.TotalHostCount}" : "Unknown")</dd>
+                    </div>
+                </dl>
+                @if (cluster.Nodes.Count > 0)
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0 dashboard-table">
+                            <thead><tr>
+                                <th scope="col">Node</th><th scope="col">State</th>
+                                <th scope="col">CPU</th><th scope="col">Memory</th>
+                                <th scope="col">Uptime</th><th scope="col" title="Active / enabled">Storage active</th>
+                                <th scope="col">Details</th>
+                            </tr></thead>
+                            <tbody>
+                            @foreach (var node in cluster.Nodes)
+                            {
+                                var info = node.Status;
+                                var current = reachable && !stale && info is not null && info.LastCheckedUtc >= status!.LastCheckedUtc;
+                                var known = current && info!.LastStatus is
+                                    ("online" or "offline" or "maintenance" or "maintenance-requested" or "offline-maintenance" or "offline-maintenance-requested");
+                                var online = known && info!.IsOnline;
+                                var maintenance = known && info!.LastStatus is ("maintenance" or "maintenance-requested" or "offline-maintenance" or "offline-maintenance-requested");
+                                var recentMaintenance = known && !online && !maintenance &&
+                                    info!.LastStatusMessage?.Contains("Previously observed HA maintenance", System.StringComparison.Ordinal) == true;
+                                var stateLabel = !known ? "Unknown" :
+                                    info!.LastStatus == "offline-maintenance" ? "Offline · HA maintenance" :
+                                    info.LastStatus == "offline-maintenance-requested" ? "Offline · maintenance requested" :
+                                    info.LastStatus == "maintenance-requested" ? "Maintenance requested" :
+                                    info.LastStatus == "maintenance" ? "HA maintenance" :
+                                    recentMaintenance ? "Offline · recent HA maintenance" :
+                                    online ? "Online" : "Offline";
+                                <tr>
+                                    <th scope="row" class="fw-semibold text-break">@node.Name</th>
+                                    <td><span class="badge dashboard-status @(!online && known ? "dashboard-status-danger" : maintenance ? "dashboard-status-warning" : online ? "dashboard-status-success" : "")">@stateLabel</span></td>
+                                    <td>@(online ? Percent(info!.CpuPercent) : "—")</td>
+                                    <td>@(online ? Percent(info!.MemoryPercent) : "—")</td>
+                                    <td class="text-nowrap">@(online ? Uptime(info!.UptimeSeconds) : "—")</td>
+                                    <td class="text-nowrap">@(online && info!.EnabledStorageCount is int enabled && info.ActiveStorageCount is int active ? $"{active} / {enabled}" : "—")</td>
+                                    <td class="small text-break">@(current
+                                        ? string.IsNullOrWhiteSpace(info!.LastStatusMessage) ? "—" : info.LastStatusMessage
+                                        : "Status not verified recently")</td>
+                                </tr>
+                            }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </article>
+        }
+    </section>
+

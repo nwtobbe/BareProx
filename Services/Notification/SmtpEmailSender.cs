@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using System.Net;
 using System.Net.Mail;
 using System.Text;
@@ -30,18 +29,28 @@ namespace BareProx.Services.Notifications;
 
 public sealed class SmtpEmailSender : IEmailSender
 {
-    private readonly ApplicationDbContext _db;
+    private readonly IDbContextFactory<ApplicationDbContext> _dbf;
     private readonly IDataProtector _protector;
 
-    public SmtpEmailSender(ApplicationDbContext db, IDataProtectionProvider dp)
+    public SmtpEmailSender(IDbContextFactory<ApplicationDbContext> dbf, IDataProtectionProvider dp)
     {
-        _db = db;
+        _dbf = dbf;
         _protector = dp.CreateProtector("BareProx.EmailSettings.Password.v1");
     }
 
-    public async Task SendAsync(string to, string subject, string htmlBody, CancellationToken ct = default)
+    public Task SendAsync(string to, string subject, string htmlBody, CancellationToken ct = default)
+        => SendCoreAsync(to, subject, htmlBody, null, ct);
+
+    public Task SendAsync(string to, string subject, string htmlBody, string plainTextBody,
+        CancellationToken ct = default)
+        => SendCoreAsync(to, subject, htmlBody, plainTextBody, ct);
+
+    private async Task SendCoreAsync(string to, string subject, string htmlBody,
+        string? plainTextBody, CancellationToken ct)
     {
-        var s = await _db.EmailSettings.AsNoTracking().FirstAsync(e => e.Id == 1, ct);
+        // Each send owns its database context, independent of the caller's scope.
+        await using var db = await _dbf.CreateDbContextAsync(ct);
+        var s = await db.EmailSettings.AsNoTracking().FirstAsync(e => e.Id == 1, ct);
 
         if (!s.Enabled)
             throw new InvalidOperationException("Email notifications are disabled.");
@@ -77,10 +86,19 @@ public sealed class SmtpEmailSender : IEmailSender
             Subject = subject ?? string.Empty,
             BodyEncoding = Encoding.UTF8,
             SubjectEncoding = Encoding.UTF8,
-            IsBodyHtml = true,
-            Body = htmlBody ?? string.Empty
+            IsBodyHtml = plainTextBody is null,
+            Body = plainTextBody is null ? htmlBody ?? string.Empty : string.Empty
         };
         msg.To.Add(new MailAddress(to));
+        if (plainTextBody is not null)
+        {
+            // Keep both representations as real MIME alternatives; do not
+            // strip HTML with regex, which loses line breaks and context.
+            msg.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(
+                plainTextBody, Encoding.UTF8, "text/plain"));
+            msg.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(
+                htmlBody ?? string.Empty, Encoding.UTF8, "text/html"));
+        }
 
         using var client = new SmtpClient(s.SmtpHost!, port)
         {

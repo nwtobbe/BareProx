@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using BareProx.Models;
 
 namespace BareProx.Services.Proxmox
@@ -30,13 +29,15 @@ namespace BareProx.Services.Proxmox
             string hostAddress,
             string cloneStorageName,
             bool snapshotChainActive = false,
-            CancellationToken ct = default);
+            CancellationToken ct = default,
+            Func<string, string, Task>? log = null);
 
         Task<bool> RestoreVmFromConfigWithOriginalIdAsync(
             RestoreFormViewModel model,
             string hostAddress,
             string cloneStorageName,
             bool snapshotChainActive = false,
-            CancellationToken ct = default);
+            CancellationToken ct = default,
+            Func<string, string, Task>? log = null);
     }
 }

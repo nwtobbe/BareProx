@@ -1,0 +1,49 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Models.D4SiteTargetApprovalVm
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    var canExecuteMigration = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationExecute)).Succeeded;
+    ViewData["Title"] = "Review D4 site targets";
+}
+<h1>Optional site TCP targets</h1>
+<p>Destination @Model.TargetName (VM @Model.TargetVmId), Guest Prep plan revision @Model.Revision.</p>
+<p>Approve only endpoints you are authorized to probe for this VM. This records approval only; it does not upload files, contact endpoints or start migration. A TCP connection does not verify application identity or health.</p>
+<p>Review targets before pressing Play. You can leave this page without approving a policy and migrate normally. Once approved, this queue plan cannot be edited; approval will be bound automatically to its first migration attempt.</p>
+<form method="post" enctype="multipart/form-data" action="@Url.Action("Approve", "MigrationD4SiteTargets", new { queueId = Model.QueueId })">
+    @Html.AntiForgeryToken()
+    <input type="hidden" name="QueueId" value="@Model.QueueId" />
+    <input type="hidden" name="PlanDigest" value="@Model.PlanDigest" />
+    <fieldset disabled="@(!canExecuteMigration)">
+    <label for="PolicyFile">Exact target policy JSON file (schema 1; 1–8 targets; maximum 8192 UTF-8 bytes)</label>
+    <pre>{"SchemaVersion":1,"Targets":[{"DestinationMac":"…","Host":"…","Port":443}]}</pre>
+    <input type="file" id="PolicyFile" name="PolicyFile" class="form-control" accept=".json,application/json" required />
+    <p>Read the exact UTF-8 file before selecting it, and retain it unchanged. The original file bytes are approved without reformatting.</p>
+    <div class="form-check my-3">
+        <input id="TargetsReviewed" name="TargetsReviewed" value="true" type="checkbox" class="form-check-input" required />
+        <label for="TargetsReviewed" class="form-check-label">I reviewed this VM and the exact target list in the selected file, and authorize these site endpoints for its TCP diagnostic.</label>
+    </div>
+    <button type="submit" class="btn btn-primary">Record optional target policy</button>
+    </fieldset>
+    <a class="btn btn-outline-secondary" href="@Url.Action("Migrate", "Migration")">Back to migration</a>
+</form>

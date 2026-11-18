@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using BareProx.Models;
 
@@ -36,10 +35,19 @@ namespace BareProx.Services.Proxmox.Authentication
         /// <param name="ct">Cancellation token.</param>
         /// <returns>True if authentication succeeded or tokens were already valid; false otherwise.</returns>
         Task<bool> AuthenticateAndStoreTokenCidAsync(int clusterId, CancellationToken ct = default);
+        Task<ProxmoxTokenConfigurationResult> EditCredentialsAsync(int clusterId, string? username,
+            string? password, CancellationToken ct = default);
+
+        Task<ProxmoxApiTokenPolicyStatus> GetApiTokenPolicyAsync(int clusterId, CancellationToken ct = default,
+            bool allowTicketLogin = true);
+        Task<bool> DisableApiTokenAsync(int clusterId, int lifetimeDays, int renewBeforeMinutes, CancellationToken ct = default);
+        Task<ProxmoxTokenConfigurationResult> ConfigureApiTokenAsync(int clusterId, string? tokenId,
+            string? secret, int lifetimeDays, int renewBeforeMinutes, bool forceRotate, CancellationToken ct = default);
 
         // Host-aware client based on the URL's host (IP/DNS)
         Task<HttpClient> GetAuthenticatedClientForUrlAsync(ProxmoxCluster cluster, string url, CancellationToken ct = default);
-        Task<bool> TryRecoverApiTokenAsync(ProxmoxCluster cluster, ProxmoxHost host, CancellationToken ct = default);
+        Task<bool> TryRecoverApiTokenAsync(ProxmoxCluster cluster, ProxmoxHost host,
+            string rejectedAuthorization, CancellationToken ct = default);
         Task<bool> TryRecoverTicketAsync(ProxmoxCluster cluster, ProxmoxHost host, CancellationToken ct = default);
 
     }

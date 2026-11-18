@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using System.Text.Json;
 using System.Net.Http;
@@ -114,30 +113,33 @@ namespace BareProx.Services
 
         public async Task<List<SnapMirrorRelation>> GetSnapMirrorRelationsAsync(NetappController controller, CancellationToken ct = default)
         {
-            var client = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
-            baseUrl = EnsureSlash(baseUrl);
-
+            using var client = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
+            var apiRoot = new Uri(EnsureSlash(baseUrl));
+            var endpoint = new Uri(apiRoot, "snapmirror/relationships");
+            Uri? page = new Uri(endpoint, "?return_timeout=120&fields=*");
+            var visited = new HashSet<Uri>();
             var result = new List<SnapMirrorRelation>();
-            string? nextHref = "snapmirror/relationships?return_timeout=120&fields=*";
 
-            while (!string.IsNullOrEmpty(nextHref))
+            while (page is not null)
             {
-                var url = baseUrl + nextHref;
-                var resp = await client.GetAsync(url, ct);
-                var txt = await resp.Content.ReadAsStringAsync(ct);
+                // Follow ONTAP's collection links only on the authenticated controller.
+                if (!string.Equals(page.GetLeftPart(UriPartial.Authority), endpoint.GetLeftPart(UriPartial.Authority),
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(page.AbsolutePath.TrimEnd('/'), endpoint.AbsolutePath, StringComparison.Ordinal) ||
+                    !visited.Add(page))
+                    throw new InvalidDataException("Invalid SnapMirror relationship pagination link.");
 
-                if (!resp.IsSuccessStatusCode)
-                {
-                    _logger.LogError("Failed to fetch SnapMirror relations from controller {Id}: {Status} {Body}",
-                        controller.Id, resp.StatusCode, txt);
-                    break;
-                }
-
-                using var doc = JsonDocument.Parse(txt);
+                using var resp = await client.GetAsync(page, ct);
+                resp.EnsureSuccessStatusCode();
+                await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+                using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
                 var root = doc.RootElement;
-
                 if (root.TryGetProperty("records", out var records) && records.ValueKind == JsonValueKind.Array)
                 {
+                    if (root.TryGetProperty("num_records", out var count) &&
+                        (!count.TryGetInt32(out int expected) || expected != records.GetArrayLength()))
+                        throw new InvalidDataException("Incomplete SnapMirror relationships response.");
+
                     foreach (var entry in records.EnumerateArray())
                     {
                         // Safe-ish extraction
@@ -233,18 +235,18 @@ namespace BareProx.Services
                         });
                     }
                 }
-
-                // pagination
-                if (root.TryGetProperty("_links", out var links) &&
-                    links.TryGetProperty("next", out var next) &&
-                    next.TryGetProperty("href", out var href))
-                {
-                    nextHref = href.GetString();
-                }
                 else
                 {
-                    nextHref = null;
+                    throw new InvalidDataException("SnapMirror relationships response is missing the records array.");
                 }
+
+                if (!root.TryGetProperty("_links", out var links) || !links.TryGetProperty("next", out var next))
+                    break;
+                if (!next.TryGetProperty("href", out var href) || string.IsNullOrWhiteSpace(href.GetString()))
+                    throw new InvalidDataException("Missing SnapMirror relationship pagination link.");
+
+                string nextHref = href.GetString()!;
+                page = new Uri(nextHref.StartsWith('?') ? page : apiRoot, nextHref);
             }
 
             return result;
@@ -313,8 +315,12 @@ namespace BareProx.Services
             return true;
         }
 
-        public async Task SyncSnapMirrorRelationsAsync(CancellationToken ct = default)
+        internal static string RelationshipRefreshKey(int controllerId) =>
+            $"SnapMirrorRelationships:{controllerId}";
+
+        public async Task<IReadOnlyDictionary<int, DateTime>> SyncSnapMirrorRelationsAsync(CancellationToken ct = default)
         {
+            var refreshed = new Dictionary<int, DateTime>();
             // 1) Load controllers
             var controllers = await _context.NetappControllers
                 .AsNoTracking()
@@ -379,8 +385,20 @@ namespace BareProx.Services
                     continue;
                 }
 
-                // 3b) Pull LIVE relations
-                var liveRelations = await GetSnapMirrorRelationsAsync(secondary, ct);
+                // Only a complete read can replace saved relationships or establish absence.
+                List<SnapMirrorRelation> liveRelations;
+                try
+                {
+                    liveRelations = await GetSnapMirrorRelationsAsync(secondary, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception error)
+                {
+                    _logger.LogWarning(error,
+                        "SnapMirror refresh failed for controller {ControllerId}; keeping saved relationships.",
+                        secondary.Id);
+                    continue;
+                }
 
                 // 3c) Filter: keep only those whose destination volume is selected (CI)
                 var selectedDestSet = new HashSet<string>(selectedDestVolumes, StringComparer.OrdinalIgnoreCase);
@@ -450,7 +468,9 @@ namespace BareProx.Services
                 }
 
                 await _context.SaveChangesAsync(ct);
+                refreshed[secondary.Id] = DateTime.UtcNow;
             }
+            return refreshed;
         }
 
         public async Task<SnapMirrorPolicy?> SnapMirrorPolicyGet(int controllerId, string policyUuid, CancellationToken ct = default)

@@ -1,4 +1,26 @@
-﻿@model BareProx.Models.SettingsPageViewModel
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model BareProx.Models.SettingsPageViewModel
 @{
     ViewBag.Title = "Application Configuration";
     ViewBag.FullWidth = false;
@@ -9,92 +31,17 @@
         (ViewContext?.HttpContext?.Request?.Query["pane"].ToString() ?? "general")
         .ToLowerInvariant();
 
-    if (initialPane != "general" && initialPane != "notifications" && initialPane != "certificates" && initialPane != "advanced")
+    if (initialPane is not ("general" or "account-security" or "notifications" or "certificates" or "advanced"))
     {
         initialPane = "general";
     }
 }
 
-<style>
-    .settings-shell {
-        display: grid;
-        grid-template-columns: 260px 1fr;
-        gap: 1rem;
-        align-items: start;
-    }
-
-    @@media (max-width: 992px) {
-        .settings-shell
-
-    {
-        grid-template-columns: 1fr;
-    }
-
-    }
-
-    .settings-menu {
-        position: sticky;
-        top: 1rem;
-        border: 1px solid rgba(0,0,0,.125);
-        border-radius: .75rem;
-        background: #fff;
-        padding: .5rem;
-    }
-
-        .settings-menu .title {
-            font-weight: 600;
-            color: #6c757d;
-            font-size: .95rem;
-            margin: .25rem .5rem .5rem;
-        }
-
-        .settings-menu .item {
-            display: flex;
-            align-items: center;
-            gap: .5rem;
-            padding: .5rem .6rem;
-            border-radius: .5rem;
-            text-decoration: none;
-            color: inherit;
-            cursor: pointer;
-        }
-
-            .settings-menu .item:hover {
-                background: rgba(0,0,0,.03);
-            }
-
-            .settings-menu .item.active {
-                background: rgba(13,110,253,.08);
-            }
-
-    .settings-icon {
-        width: 1.15rem;
-        text-align: center;
-        opacity: .9;
-    }
-
-    .pane {
-        display: none;
-    }
-
-        .pane.active {
-            display: block;
-        }
-
-    .section-divider {
-        margin: 1.5rem 0;
-    }
-</style>
-
-<div class="d-flex align-items-center justify-content-between mb-3">
-    <h2 class="mb-0">@ViewBag.Title</h2>
-</div>
-
 @if (TempData["RestartRequired"] != null)
 {
     <div class="alert alert-warning d-flex align-items-center justify-content-between">
         <div>
-            <strong>Restart required:</strong> The application must restart to apply the new certificate.
+            <strong>Restart required:</strong> @TempData["RestartRequired"]
         </div>
         <form asp-action="RestartApp" asp-controller="Settings" method="post" class="ms-3 mb-0">
             @Html.AntiForgeryToken()
@@ -108,34 +55,52 @@
 {
     <div class="alert alert-success">@TempData["Success"]</div>
 }
+@if (TempData["Error"] != null)
+{
+    <div class="alert alert-danger">@TempData["Error"]</div>
+}
 
 <div class="settings-shell">
     <!-- LEFT MENU -->
-    <aside class="settings-menu" id="settingsMenu">
-        <div class="title">Settings</div>
-        <a class="item @(initialPane == "general" ? "active" : "")"
-           href="?pane=general" data-pane="general" role="button">
-            <span class="settings-icon">📁</span> <span>General</span>
-        </a>
-        <a class="item @(initialPane == "notifications" ? "active" : "")"
-           href="?pane=notifications" data-pane="notifications" role="button">
-            <span class="settings-icon">📁</span> <span>Notifications</span>
-        </a>
-        <a class="item @(initialPane == "certificates" ? "active" : "")"
-           href="?pane=certificates" data-pane="certificates" role="button">
-            <span class="settings-icon">📁</span> <span>Certificates</span>
-        </a>
-        <a class="item @(initialPane == "advanced" ? "active" : "")"
-           href="?pane=advanced" data-pane="advanced" role="button">
-            <span class="settings-icon">📁</span> <span>Advanced</span>
-        </a>
-    </aside>
+    <partial name="_ApplicationSettingsMenu" model="initialPane" />
 
     <!-- RIGHT CONTENT -->
     <main id="settingsContent">
         <!-- ===== Pane: GENERAL ===== -->
-        <div class="pane @(initialPane == "general" ? "active" : "")" data-pane="general">
+        <div class="pane form-content-width @(initialPane == "general" ? "active" : "")" data-pane="general">
             <h4 class="mb-3">General</h4>
+
+            <!-- Appearance: preference saved in ASP.NET Identity database for this signed-in user. -->
+            <section class="mb-4" aria-labelledby="appearanceHeading">
+                <h5 id="appearanceHeading">Appearance</h5>
+                <form id="themePreferenceForm" method="post" action="@Url.Action("SaveAppearance", "Settings")">
+                    @Html.AntiForgeryToken()
+                </form>
+                <fieldset class="appearance-switch" data-theme-switch
+                          data-save-form="themePreferenceForm" data-status="themeSaveStatus" data-error="themeSaveError"
+                          aria-describedby="themePreferenceHelp themeSaveStatus themeSaveError">
+                    <legend class="form-label">Color theme</legend>
+                    <div class="appearance-switch-track">
+                        <label class="appearance-switch-option">
+                            <input type="radio" name="appearanceTheme" value="dark" />
+                            <span title="Dark mode" aria-label="Dark mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.6 8.6 0 0 1 9.8 3.5 8.6 8.6 0 1 0 20.5 14.2Z"/></svg><span>Dark</span></span>
+                        </label>
+                        <label class="appearance-switch-option">
+                            <input type="radio" name="appearanceTheme" value="system" checked />
+                            <span title="Follow operating system" aria-label="Follow operating system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8m-4-3v3"/></svg><span>OS</span></span>
+                        </label>
+                        <label class="appearance-switch-option">
+                            <input type="radio" name="appearanceTheme" value="light" />
+                            <span title="Light mode" aria-label="Light mode"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg><span>Light</span></span>
+                        </label>
+                    </div>
+                </fieldset>
+                <div id="themePreferenceHelp" class="form-text">Applies immediately. Signed-in preferences are saved to your BareProx account. Follow system is the default. In anonymous DEBUG mode, your choice is remembered in this browser.</div>
+                <div id="themeSaveStatus" class="form-text" role="status" aria-live="polite"></div>
+                <div id="themeSaveError" class="app-theme-save-error d-none mt-2" role="alert" aria-live="assertive"></div>
+            </section>
+
+            <hr class="section-divider" />
 
             <!-- Time Zone -->
             @using (Html.BeginForm("Config", "Settings", FormMethod.Post))
@@ -157,21 +122,23 @@
 
             <!-- Experimental toggle -->
             <h5>Enable Migration</h5>
-            @using (Html.BeginForm("ToggleExperimental", "Settings", FormMethod.Post, new { @class = "mb-3" }))
+            @using (Html.BeginForm("ToggleExperimental", "Settings", FormMethod.Post, new { @class = "mb-3", id = "experimentalSettingsForm" }))
             {
                 @Html.AntiForgeryToken()
                 <div class="form-check form-switch">
                     <input class="form-check-input" type="checkbox" id="ExperimentalExtra" name="ExperimentalExtra" value="true" @(experimentalEnabled ? "checked" : "") />
                     <label class="form-check-label" for="ExperimentalExtra">Enable even more experimental features in this experimental application</label>
                 </div>
-                <button type="submit" class="btn btn-outline-secondary btn-sm mt-2">Save</button>
+                <p class="form-text mb-1">Turning Migration off permanently clears migration settings, templates, saved migration credentials, and queue history.</p>
+                <div id="experimentalSaveStatus" class="form-text" role="status" aria-live="polite"></div>
+                <button id="retryMigrationReset" type="submit" class="btn btn-outline-secondary btn-sm mt-2" hidden="@(ViewBag.MigrationResetPending is not true)">Retry clearing migration data</button>
             }
 
             <hr class="section-divider" />
 
             <!-- Update Checker -->
             <h5>Update checker</h5>
-            @using (Html.BeginForm("SaveUpdateSettings", "Settings", FormMethod.Post, new { @class = "mb-3" }))
+            @using (Html.BeginForm("SaveUpdateSettings", "Settings", FormMethod.Post, new { @class = "mb-3", id = "updatesSettingsForm" }))
             {
                 @Html.AntiForgeryToken()
 
@@ -188,7 +155,7 @@
                 <div id="updates-fields" class="row g-3 @(Model.Updates?.Enabled == true ? "" : "d-none")">
                     <div class="col-md-4">
                         <label for="Updates_FrequencyMinutes" class="form-label">Check frequency</label>
-                        <select class="form-select" id="Updates_FrequencyMinutes" name="Updates.FrequencyMinutes">
+                        <select class="form-select field-sm" id="Updates_FrequencyMinutes" name="Updates.FrequencyMinutes">
                             @{
                                 int freq = Model.Updates?.FrequencyMinutes ?? 360;
                                 string Opt(int val, string text) => $"<option value=\"{val}\" {(freq == val ? "selected" : "")}>{text}</option>";
@@ -200,15 +167,101 @@
                     </div>
                 </div>
 
-                <button type="submit" class="btn btn-outline-secondary btn-sm mt-2">Save</button>
+                <div id="updatesSaveStatus" class="form-text" role="status" aria-live="polite"></div>
             }
         </div>
 
+        <!-- ===== Pane: ACCOUNT SECURITY ===== -->
+        <div class="pane form-content-width @(initialPane == "account-security" ? "active" : "")" data-pane="account-security">
+            <h4 class="mb-3">Account Security</h4>
+            <p class="text-muted small">Password complexity applies to new and reset passwords.
+                Lockout applies to failed sign-ins. Existing passwords are not changed.
+                Changes take effect after a BareProx restart.</p>
+            <form asp-controller="Settings" asp-action="SaveSecuritySettings" method="post" class="mb-4 form-content-width">
+                @Html.AntiForgeryToken()
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="Security_RequiredLength">Minimum password length</label>
+                        <input type="number" class="form-control field-xs" id="Security_RequiredLength"
+                               name="Security.RequiredLength" min="6" max="128" required
+                               value="@Model.Security.RequiredLength" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="Security_RequiredUniqueChars">Minimum unique characters</label>
+                        <input type="number" class="form-control field-xs" id="Security_RequiredUniqueChars"
+                               name="Security.RequiredUniqueChars" min="1" max="128" required
+                               value="@Model.Security.RequiredUniqueChars" />
+                    </div>
+                </div>
+                <div class="row row-cols-1 row-cols-md-2 g-2 mb-3">
+                    <div class="col">
+                        <label class="form-check">
+                            <input type="checkbox" class="form-check-input" name="Security.RequireDigit"
+                                   value="true" @(Model.Security.RequireDigit ? "checked" : "") />
+                            <input type="hidden" name="Security.RequireDigit" value="false" />
+                            <span class="form-check-label">Require a number</span>
+                        </label>
+                    </div>
+                    <div class="col">
+                        <label class="form-check">
+                            <input type="checkbox" class="form-check-input" name="Security.RequireLowercase"
+                                   value="true" @(Model.Security.RequireLowercase ? "checked" : "") />
+                            <input type="hidden" name="Security.RequireLowercase" value="false" />
+                            <span class="form-check-label">Require lowercase letters</span>
+                        </label>
+                    </div>
+                    <div class="col">
+                        <label class="form-check">
+                            <input type="checkbox" class="form-check-input" name="Security.RequireUppercase"
+                                   value="true" @(Model.Security.RequireUppercase ? "checked" : "") />
+                            <input type="hidden" name="Security.RequireUppercase" value="false" />
+                            <span class="form-check-label">Require uppercase letters</span>
+                        </label>
+                    </div>
+                    <div class="col">
+                        <label class="form-check">
+                            <input type="checkbox" class="form-check-input" name="Security.RequireNonAlphanumeric"
+                                   value="true" @(Model.Security.RequireNonAlphanumeric ? "checked" : "") />
+                            <input type="hidden" name="Security.RequireNonAlphanumeric" value="false" />
+                            <span class="form-check-label">Require a special character</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label class="form-label" for="Security_MaxFailedAccessAttempts">Failed attempts before lockout</label>
+                        <input type="number" class="form-control field-xs" id="Security_MaxFailedAccessAttempts"
+                               name="Security.MaxFailedAccessAttempts" min="1" max="50" required
+                               value="@Model.Security.MaxFailedAccessAttempts" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label" for="Security_DefaultLockoutMinutes">Lockout duration (minutes)</label>
+                        <input type="number" class="form-control field-xs" id="Security_DefaultLockoutMinutes"
+                               name="Security.DefaultLockoutMinutes" min="1" max="1440" required
+                               value="@Model.Security.DefaultLockoutMinutes" />
+                    </div>
+                </div>
+                <div class="row g-3 mb-3">
+                    <div class="col-md-4">
+                        <label asp-for="Security.GuiIdleTimeoutMinutes" class="form-label"></label>
+                        <input asp-for="Security.GuiIdleTimeoutMinutes" type="number" class="form-control field-xs"
+                               min="@IdentitySecuritySettingsViewModel.MinGuiIdleTimeoutMinutes"
+                               max="@IdentitySecuritySettingsViewModel.MaxGuiIdleTimeoutMinutes"
+                               required aria-describedby="guiIdleTimeoutHelp" />
+                        <div id="guiIdleTimeoutHelp" class="form-text">
+                            Signs out idle GUI sessions. Default is @IdentitySecuritySettingsViewModel.DefaultGuiIdleTimeoutMinutes minutes.
+                        </div>
+                    </div>
+                </div>
+                <button type="submit" class="btn btn-primary">Save account security</button>
+            </form>
+        </div>
+
         <!-- ===== Pane: NOTIFICATIONS ===== -->
-        <div class="pane @(initialPane == "notifications" ? "active" : "")" data-pane="notifications">
+        <div class="pane form-content-width @(initialPane == "notifications" ? "active" : "")" data-pane="notifications">
             <h4 class="mb-3">Notifications</h4>
 
-            @using (Html.BeginForm("SaveEmailSettings", "Settings", FormMethod.Post, new { @class = "mb-3" }))
+            @using (Html.BeginForm("SaveEmailSettings", "Settings", FormMethod.Post, new { @class = "mb-3", data_dirty_guard = "" }))
             {
                 @Html.AntiForgeryToken()
 
@@ -221,19 +274,19 @@
                     <div class="row g-3">
                         <div class="col-md-6">
                             <label for="Email_SmtpHost" class="form-label">SMTP Server</label>
-                            <input class="form-control" id="Email_SmtpHost" name="Email.SmtpHost" value="@Model.Email?.SmtpHost" />
+                            <input class="form-control field-lg" id="Email_SmtpHost" name="Email.SmtpHost" value="@Model.Email?.SmtpHost" />
                             @Html.ValidationMessage("Email.SmtpHost", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-3">
                             <label for="Email_SmtpPort" class="form-label">Port</label>
-                            <input type="number" class="form-control" id="Email_SmtpPort" name="Email.SmtpPort" value="@(Model.Email?.SmtpPort ?? 587)" min="1" />
+                            <input type="number" class="form-control field-xs" id="Email_SmtpPort" name="Email.SmtpPort" value="@(Model.Email?.SmtpPort ?? 587)" min="1" />
                             @Html.ValidationMessage("Email.SmtpPort", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-3">
                             <label for="Email_SecurityMode" class="form-label">Security</label>
-                            <select class="form-select" id="Email_SecurityMode" name="Email.SecurityMode">
+                            <select class="form-select field-sm" id="Email_SecurityMode" name="Email.SecurityMode">
                                 @{
                                     var sec = Model.Email?.SecurityMode ?? "StartTls";
                                     string Opt(string val, string text) => $"<option value=\"{val}\" {(sec == val ? "selected" : "")}>{text}</option>";
@@ -247,14 +300,14 @@
 
                         <div class="col-md-6">
                             <label for="Email_Username" class="form-label">Username</label>
-                            <input class="form-control" id="Email_Username" name="Email.Username" value="@Model.Email?.Username" autocomplete="username" />
+                            <input class="form-control field-md" id="Email_Username" name="Email.Username" value="@Model.Email?.Username" autocomplete="username" />
                             @Html.ValidationMessage("Email.Username", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-6">
                             <label for="Email_Password" class="form-label">Password / App Password</label>
                             <div class="input-group">
-                                <input type="password" class="form-control" id="Email_Password" name="Email.Password" value="" placeholder="••••••••" autocomplete="current-password" />
+                                <input type="password" class="form-control field-md" id="Email_Password" name="Email.Password" value="" placeholder="••••••••" autocomplete="current-password" />
                                 <button class="btn btn-outline-secondary" type="button" id="togglePwd">Show</button>
                             </div>
                             @Html.ValidationMessage("Email.Password", "", new { @class = "text-danger" })
@@ -263,13 +316,13 @@
 
                         <div class="col-md-6">
                             <label for="Email_From" class="form-label">From Address</label>
-                            <input type="email" class="form-control" id="Email_From" name="Email.From" value="@Model.Email?.From" />
+                            <input type="email" class="form-control field-lg" id="Email_From" name="Email.From" value="@Model.Email?.From" />
                             @Html.ValidationMessage("Email.From", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-6">
                             <label for="Email_DefaultRecipients" class="form-label">Recipients</label>
-                            <input class="form-control" id="Email_DefaultRecipients" name="Email.DefaultRecipients" value="@Model.Email?.DefaultRecipients" placeholder="tobias@example.com,alerts@example.com" />
+                            <input class="form-control field-lg" id="Email_DefaultRecipients" name="Email.DefaultRecipients" value="@Model.Email?.DefaultRecipients" placeholder="tobias@example.com,alerts@example.com" />
                             <small class="text-muted">Comma-separated list.</small>
                             @Html.ValidationMessage("Email.DefaultRecipients", "", new { @class = "text-danger" })
                         </div>
@@ -284,9 +337,15 @@
                                 <input class="form-check-input" type="checkbox" id="Email_OnBackupSuccess" name="Email.OnBackupSuccess" value="true" @(Model.Email?.OnBackupSuccess == true ? "checked" : "") />
                                 <label class="form-check-label" for="Email_OnBackupSuccess">Backup success</label>
                             </div>
-                            <div class="form-check">
-                                <input class="form-check-input" type="checkbox" id="Email_OnBackupFailure" name="Email.OnBackupFailure" value="true" @(Model.Email?.OnBackupFailure == true ? "checked" : "") />
-                                <label class="form-check-label" for="Email_OnBackupFailure">Backup failure</label>
+                            <div class="mt-2">
+                                <label class="form-label" for="Email_BackupNotificationSeverity">Backup failure</label>
+                                <select class="form-select field-sm" id="Email_BackupNotificationSeverity"
+                                        asp-for="Email.BackupNotificationSeverity">
+                                    <option value="None">None</option>
+                                    <option value="Failure">Failure</option>
+                                    <option value="Warnings">Warnings</option>
+                                </select>
+                                <div class="form-text">Warnings includes failed backups.</div>
                             </div>
                         </div>
 
@@ -305,12 +364,34 @@
                             <div class="form-check mb-2">
                                 <input class="form-check-input" type="checkbox" id="Email_OnWarnings" name="Email.OnWarnings" value="true" @(Model.Email?.OnWarnings == true ? "checked" : "") />
                                 <label class="form-check-label" for="Email_OnWarnings">Warnings / System alerts</label>
+                                <div class="form-text">Choose exactly which system alerts should send email. The minimum severity below also applies; backup and restore choices are independent.</div>
+                                <div class="mt-3 border rounded p-3">
+                                    <div class="small fw-semibold mb-2">System alert email topics</div>
+                                    @{
+                                        var checkedTopics = (Model.Email?.AlertTopics ?? new List<string>())
+                                            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                                    }
+                                    <div class="row row-cols-1 row-cols-md-2 g-2">
+                                        @foreach (var topic in BareProx.Services.Notifications.SystemAlertTopics.Choices)
+                                        {
+                                            <div class="col">
+                                                <div class="form-check">
+                                                    <input class="form-check-input" type="checkbox"
+                                                           id="Email_AlertTopic_@topic.Key" name="Email.AlertTopics"
+                                                           value="@topic.Key" checked="@checkedTopics.Contains(topic.Key)" />
+                                                    <label class="form-check-label" for="Email_AlertTopic_@topic.Key">@topic.Label</label>
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                    <div class="form-text">A node that is offline is never automatically assumed to be in maintenance. Maintenance is indicated only when reported by Proxmox HA.</div>
+                                </div>
                             </div>
 
                             <div class="row">
                                 <div class="col-8">
                                     <label for="Email_MinSeverity" class="form-label">Minimum severity to notify</label>
-                                    <select class="form-select" id="Email_MinSeverity" name="Email.MinSeverity">
+                                    <select class="form-select field-sm" id="Email_MinSeverity" name="Email.MinSeverity">
                                         @{
                                             var sev = Model.Email?.MinSeverity ?? "Info";
                                             string SOpt(string v) => $"<option value=\"{v}\" {(sev == v ? "selected" : "")}>{v}</option>";
@@ -326,15 +407,15 @@
                     </div>
                 </div>
 
-                <button type="submit" class="btn btn-primary mt-3">Save Email Settings</button>
+                <button type="submit" class="btn btn-primary mt-3">Save email settings</button>
             }
 
             @using (Html.BeginForm("SendTestEmail", "Settings", FormMethod.Post, new { @class = "mt-2" }))
             {
                 @Html.AntiForgeryToken()
                 <div id="email-test" class="@(Model.Email?.Enabled == true ? "" : "d-none")">
-                    <div class="input-group" style="max-width: 520px;">
-                        <input type="email" class="form-control" name="to" placeholder="Send test email to…" />
+                    <div class="input-group field-lg">
+                        <input type="email" class="form-control field-lg" name="to" placeholder="Send test email to…" />
                         <button type="submit" class="btn btn-outline-primary">Send Test Email</button>
                     </div>
                     <small class="text-muted">Uses the saved SMTP settings above.</small>
@@ -343,7 +424,7 @@
         </div>
 
         <!-- ===== Pane: CERTIFICATES ===== -->
-        <div class="pane @(initialPane == "certificates" ? "active" : "")" data-pane="certificates">
+        <div class="pane form-content-width @(initialPane == "certificates" ? "active" : "")" data-pane="certificates">
             <h4 class="mb-3">Certificates</h4>
 
             @if (!string.IsNullOrWhiteSpace(Model.Regenerate.CurrentSubject))
@@ -380,19 +461,19 @@
                 @Html.AntiForgeryToken()
                 <div class="form-group mb-3">
                     <label for="Regenerate.RegenSubjectName">Common Name (CN)</label>
-                    <input name="Regenerate.RegenSubjectName" class="form-control" value="@Model.Regenerate.RegenSubjectName" />
+                    <input name="Regenerate.RegenSubjectName" class="form-control field-md" value="@Model.Regenerate.RegenSubjectName" />
                     @Html.ValidationMessage("Regenerate.RegenSubjectName", "", new { @class = "text-danger" })
                 </div>
 
                 <div class="form-group mb-3">
                     <label for="Regenerate.RegenValidDays">Validity (days)</label>
-                    <input type="number" min="1" name="Regenerate.RegenValidDays" class="form-control" value="@Model.Regenerate.RegenValidDays" />
+                    <input type="number" min="1" name="Regenerate.RegenValidDays" class="form-control field-xs" value="@Model.Regenerate.RegenValidDays" />
                     @Html.ValidationMessage("Regenerate.RegenValidDays", "", new { @class = "text-danger" })
                 </div>
 
                 <div class="form-group mb-3">
                     <label for="Regenerate.RegenSANs">Subject Alternative Names (SAN)</label>
-                    <input name="Regenerate.RegenSANs" class="form-control" placeholder="e.g. localhost,example.com" value="@Model.Regenerate.RegenSANs" />
+                    <input name="Regenerate.RegenSANs" class="form-control field-lg" placeholder="e.g. localhost,example.com" value="@Model.Regenerate.RegenSANs" />
                     @Html.ValidationMessage("Regenerate.RegenSANs", "", new { @class = "text-danger" })
                 </div>
 
@@ -412,18 +493,18 @@
                 <div class="row g-3">
                     <div class="col-md-6">
                         <label for="PfxFile" class="form-label">Certificate file (.pfx)</label>
-                        <input type="file" class="form-control" id="PfxFile" name="pfxFile" accept=".pfx" />
+                        <input type="file" class="form-control field-lg" id="PfxFile" name="pfxFile" accept=".pfx" />
                     </div>
                     <div class="col-md-6">
                         <label for="PfxPassword" class="form-label">Password (stored encrypted)</label>
-                        <input type="password" class="form-control" id="PfxPassword" name="pfxPassword" placeholder="••••••••" />
+                        <input type="password" class="form-control field-md" id="PfxPassword" name="pfxPassword" placeholder="••••••••" />
                     </div>
                 </div>
                 <button type="submit" class="btn btn-success mt-3">Install Certificate</button>
             }
         </div>
         <!-- ===== Pane: ADVANCED ===== -->
-        <div class="pane @(initialPane == "advanced" ? "active" : "")" data-pane="advanced">
+        <div class="pane form-content-width @(initialPane == "advanced" ? "active" : "")" data-pane="advanced">
             <h4 class="mb-3">Advanced</h4>
 
             <div class="border rounded p-3 bg-light">
@@ -441,50 +522,56 @@
                 <div class="row g-3">
                     <div class="col-md-4">
                         <label class="form-label">Max parallel VM status</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.MaxParallelVmStatus"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.MaxParallelVmStatus"
                                value="@(Model.BackupThrottles?.MaxParallelVmStatus ?? 12)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Max parallel Proxmox snapshot creates</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.MaxParallelProxmoxSnapshotCreates"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.MaxParallelProxmoxSnapshotCreates"
                                value="@(Model.BackupThrottles?.MaxParallelProxmoxSnapshotCreates ?? 4)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Max parallel Proxmox snapshot deletes</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.MaxParallelProxmoxSnapshotDeletes"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.MaxParallelProxmoxSnapshotDeletes"
                                value="@(Model.BackupThrottles?.MaxParallelProxmoxSnapshotDeletes ?? 2)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Delay between deletes (ms)</label>
-                        <input type="number" min="0" class="form-control" name="BackupThrottles.DelayBetweenDeletesMs"
+                        <input type="number" min="0" class="form-control field-xs" name="BackupThrottles.DelayBetweenDeletesMs"
                                value="@(Model.BackupThrottles?.DelayBetweenDeletesMs ?? 1500)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Per-node snapshot create limit</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.MaxParallelPerNodeSnapshotCreate"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.MaxParallelPerNodeSnapshotCreate"
                                value="@(Model.BackupThrottles?.MaxParallelPerNodeSnapshotCreate ?? 2)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Per-node snapshot delete limit</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.MaxParallelPerNodeSnapshotDelete"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.MaxParallelPerNodeSnapshotDelete"
                                value="@(Model.BackupThrottles?.MaxParallelPerNodeSnapshotDelete ?? 1)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Proxmox snapshot wait timeout (minutes)</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.ProxmoxSnapshotWaitTimeoutMinutes"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.ProxmoxSnapshotWaitTimeoutMinutes"
                                value="@(Model.BackupThrottles?.ProxmoxSnapshotWaitTimeoutMinutes ?? 30)" />
                     </div>
 
                     <div class="col-md-4">
                         <label class="form-label">Cleanup budget (minutes)</label>
-                        <input type="number" min="1" class="form-control" name="BackupThrottles.CleanupBudgetMinutes"
+                        <input type="number" min="1" class="form-control field-xs" name="BackupThrottles.CleanupBudgetMinutes"
                                value="@(Model.BackupThrottles?.CleanupBudgetMinutes ?? 30)" />
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label">ONTAP clone wait timeout (minutes)</label>
+                        <input type="number" min="1" max="71582" class="form-control field-xs" name="BackupThrottles.OntapCloneWaitTimeoutMinutes"
+                               value="@(Model.BackupThrottles?.OntapCloneWaitTimeoutMinutes ?? 240)" />
                     </div>
                 </div>
 
@@ -501,11 +588,17 @@
         (function () {
             // ----- Pane switching -----
             const menu = document.getElementById('settingsMenu');
-            const items = Array.from(menu.querySelectorAll('.item'));
+            const items = Array.from(menu.querySelectorAll('.item[data-pane]'));
             const panes = Array.from(document.querySelectorAll('.pane'));
 
             function showPane(name, pushUrl = true) {
-                items.forEach(i => i.classList.toggle('active', i.dataset.pane === name));
+                if (!panes.some(p => p.dataset.pane === name)) name = 'general';
+                items.forEach(item => {
+                    const active = item.dataset.pane === name;
+                    item.classList.toggle('active', active);
+                    if (active) item.setAttribute('aria-current', 'page');
+                    else item.removeAttribute('aria-current');
+                });
                 panes.forEach(p => p.classList.toggle('active', p.dataset.pane === name));
                 if (pushUrl) {
                     const url = new URL(window.location);
@@ -515,12 +608,11 @@
             }
 
             menu.addEventListener('click', (e) => {
-                const a = e.target.closest('.item');
+                const a = e.target.closest('.item[data-pane]');
                 if (!a) return;
-                if (e.button === 0) {
+                if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
                     e.preventDefault();
                     showPane(a.dataset.pane);
-                    a.blur();
                 }
             });
 
@@ -566,6 +658,79 @@
             }
             updToggle?.addEventListener('change', updateUpdatesVisibility);
             updateUpdatesVisibility();
+
+            // Save on change, using existing antiforgery-protected controller actions.
+            // Each form is serialized separately; on failure restore the last confirmed state.
+            function bindAutoSave(formId, controls, statusId) {
+                const form = document.getElementById(formId);
+                const status = document.getElementById(statusId);
+                if (!form) return;
+                const retryReset = form.querySelector('#retryMigrationReset');
+                const snapshot = () => controls.map(el => el.type === 'checkbox' ? el.checked : el.value);
+                const restore = values => controls.forEach((el, i) => {
+                    if (el.type === 'checkbox') el.checked = values[i];
+                    else el.value = values[i];
+                });
+                let confirmed = snapshot();
+                let busy = false;
+                let pending = false;
+                async function save() {
+                    if (busy) { pending = true; return; }
+                    busy = true;
+                    controls.forEach(el => { el.disabled = true; });
+                    if (status) status.textContent = 'Saving…';
+                    const resetRetryAvailable = retryReset && !retryReset.hidden;
+                    if (retryReset) retryReset.hidden = true;
+                    const sent = snapshot();
+                    try {
+                        const data = new FormData(form);
+                        // Disabled controls are excluded from FormData, so restore the submitted values.
+                        controls.forEach((el, i) => {
+                            if (el.type === 'checkbox') {
+                                data.delete(el.name);
+                                if (sent[i]) data.append(el.name, el.value);
+                            } else data.set(el.name, sent[i]);
+                        });
+                        const response = await fetch(form.action, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                            body: data
+                        });
+                        const type = response.headers.get('content-type') || '';
+                        if (!type.includes('application/json')) throw new Error('Server returned HTTP ' + response.status + ' instead of JSON.');
+                        const result = await response.json();
+                        if (!response.ok || !result.ok) {
+                            if (retryReset && typeof result.enabled === 'boolean') {
+                                confirmed = [result.enabled];
+                                retryReset.hidden = result.enabled;
+                            }
+                            throw new Error(result.message || 'HTTP ' + response.status);
+                        }
+                        confirmed = sent;
+                        if (status) status.textContent = result.message || 'Saved.';
+                    } catch (error) {
+                        restore(confirmed);
+                        if (retryReset && resetRetryAvailable && confirmed[0] === false)
+                            retryReset.hidden = false;
+                        if (status) status.textContent = retryReset
+                            ? (error.message || 'Could not save the migration setting.')
+                            : 'Could not save: ' + (error.message || 'Network error') + '. Previous value restored.';
+                    } finally {
+                        busy = false;
+                        controls.forEach(el => { el.disabled = false; });
+                        if (formId === 'updatesSettingsForm') updateUpdatesVisibility();
+                        if (pending) { pending = false; if (snapshot().some((v, i) => v !== confirmed[i])) save(); }
+                    }
+                }
+                controls.forEach(el => el?.addEventListener('change', save));
+                form.addEventListener('submit', event => { event.preventDefault(); save(); });
+            }
+            const experimental = document.getElementById('ExperimentalExtra');
+            if (experimental) bindAutoSave('experimentalSettingsForm', [experimental], 'experimentalSaveStatus');
+            const frequency = document.getElementById('Updates_FrequencyMinutes');
+            if (updToggle && frequency) bindAutoSave('updatesSettingsForm', [updToggle, frequency], 'updatesSaveStatus');
         })();
     </script>
 }
+

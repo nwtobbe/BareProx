@@ -1,7 +1,7 @@
 /*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,14 +18,16 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using BareProx.Data;
 using BareProx.Models;
 using BareProx.Services.Netapp;
+using BareProx.Services.Migration.OntapNative;
+using BareProx.Services.Migration;
 using Microsoft.EntityFrameworkCore;
 using Newtonsoft.Json;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 
@@ -37,17 +39,20 @@ namespace BareProx.Services
         private readonly INetappAuthService _authService;
         private readonly ILogger<NetappSnapshotService> _logger;
         private readonly IAppTimeZoneService _tz;
+        private readonly IQueryDbFactory _queries;
 
         public NetappSnapshotService(
             IDbContextFactory<ApplicationDbContext> dbf,                 // NEW
             IAppTimeZoneService tz,
             INetappAuthService authService,
-            ILogger<NetappSnapshotService> logger)
+            ILogger<NetappSnapshotService> logger,
+            IQueryDbFactory queries)
         {
             _dbf = dbf;
             _tz = tz;
             _authService = authService;
             _logger = logger;
+            _queries = queries;
         }
 
         // ---------------------------------------------------------------------
@@ -63,7 +68,8 @@ namespace BareProx.Services
        string? volumeUuid = null,            // optional input UUID (preferred)
        string? svmName = null,               // optional SVM hint (used only if UUID is missing)
        CancellationToken ct = default,
-       int? migrationVmId = null)
+       int? migrationVmId = null,
+       bool verifyBackupCloneReadiness = false)
         {
             using var scope = _logger.BeginScope(new Dictionary<string, object?>
             {
@@ -166,10 +172,17 @@ namespace BareProx.Services
                     body: body,
                     volumeUuid: effUuid,
                     svmName: effSvm,       // used only if UUID is missing
-                    ct: ct);
+                    ct: ct,
+                    retryMigrationDns: migrationVmId.HasValue,
+                    verifyBackupCloneReadiness: verifyBackupCloneReadiness);
 
                 _logger.LogInformation("NetApp snapshot created successfully: {SnapshotName}.", snapshotName);
                 return new SnapshotResult { Success = true, SnapshotName = snapshotName };
+            }
+            catch (NativeOntapSnapshotCloneBusyRejectedException) when (migrationVmId.HasValue || verifyBackupCloneReadiness)
+            {
+                // The caller can safely wait and retry a definitive clone blocker.
+                throw;
             }
             catch (OperationCanceledException)
             {
@@ -190,7 +203,7 @@ namespace BareProx.Services
         // ---------------------------------------------------------------------
         // List (by controller + volume)
         // ---------------------------------------------------------------------
-        public async Task<List<string>> GetSnapshotsAsync(int controllerId, string volumeName, CancellationToken ct = default)
+        public async Task<List<string>> GetSnapshotsAsync(int controllerId, string volumeName, CancellationToken ct = default, bool requireExactVolume = false)
         {
             using var scope = _logger.BeginScope(new Dictionary<string, object?>
             {
@@ -209,14 +222,32 @@ namespace BareProx.Services
                 ?? throw new Exception($"NetApp controller not found (id={controllerId}).");
 
             // ❗ EF-safe predicate (let DB collation handle case-insensitivity)
-            var map = await db.SelectedNetappVolumes
+            var volumeMappings = await db.SelectedNetappVolumes
                 .AsNoTracking()
-                .FirstOrDefaultAsync(x =>
-                    x.NetappControllerId == controllerId &&
-                    x.VolumeName == volumeName, ct);
+                .Where(x => x.NetappControllerId == controllerId &&
+                    x.VolumeName == volumeName)
+                .OrderBy(x => x.Id).Take(2).ToListAsync(ct);
+            if (requireExactVolume && volumeMappings.Count > 1)
+                throw new InvalidDataException("Ambiguous ONTAP volume mapping; absence is not verified.");
+            var map = volumeMappings.FirstOrDefault();
 
             var client = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
             if (!baseUrl.EndsWith("/")) baseUrl += "/";
+
+            // An explicitly retired missing volume retains its exact UUID as
+            // provenance. Recheck live absence on every inventory scan; never
+            // treat a failed request or a saved missing flag as current proof.
+            if (map is null)
+            {
+                await using var query = await _queries.CreateAsync(ct);
+                var retired = await StorageLocationInventory.RetiredAsync(query, controllerId, volumeName, ct);
+                if (retired is not null)
+                {
+                    if (await StorageLocationInventory.ExistsAsync(client, baseUrl, retired, ct))
+                        throw new InvalidDataException("A retired volume reappeared; review its configuration before using it.");
+                    return new List<string>();
+                }
+            }
 
             // Resolve volume UUID (prefer mapping)
             string? volumeUuid = map?.Uuid;
@@ -237,12 +268,16 @@ namespace BareProx.Services
                 if (volRecs.GetArrayLength() == 0)
                 {
                     _logger.LogInformation("Volume '{Volume}' not found.", volumeName);
+                    if (requireExactVolume)
+                        throw new InvalidDataException("ONTAP volume could not be resolved; absence is not verified.");
                     return new List<string>();
                 }
                 if (volRecs.GetArrayLength() > 1 && string.IsNullOrWhiteSpace(map?.Vserver))
                 {
                     _logger.LogWarning("Multiple volumes named '{Volume}' on controller {ControllerId}; specify SVM or ensure mapping includes Vserver.",
                         volumeName, controllerId);
+                    if (requireExactVolume)
+                        throw new InvalidDataException("Ambiguous ONTAP volume name; absence is not verified.");
                     return new List<string>();
                 }
 
@@ -250,16 +285,51 @@ namespace BareProx.Services
                 if (string.IsNullOrWhiteSpace(volumeUuid))
                 {
                     _logger.LogWarning("NetApp API returned empty UUID for volume '{Volume}'.", volumeName);
+                    if (requireExactVolume)
+                        throw new InvalidDataException("ONTAP volume UUID was missing; absence is not verified.");
                     return new List<string>();
                 }
             }
 
+            if (requireExactVolume)
+            {
+                if (!Guid.TryParse(volumeUuid, out var expectedVolume) || expectedVolume == Guid.Empty)
+                    throw new InvalidDataException("Snapshot inventory needs a valid ONTAP volume UUID.");
+                using var identityResponse = await client.GetAsync(
+                    baseUrl + "storage/volumes/" + volumeUuid + "?fields=uuid,name,svm.name", ct);
+                identityResponse.EnsureSuccessStatusCode();
+                using var identity = JsonDocument.Parse(await identityResponse.Content.ReadAsStringAsync(ct));
+                var liveVolume = identity.RootElement;
+                if (!Guid.TryParse(liveVolume.GetProperty("uuid").GetString(), out var actualVolume) ||
+                    actualVolume != expectedVolume ||
+                    !string.Equals(liveVolume.GetProperty("name").GetString(),
+                        volumeName, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrWhiteSpace(map?.Vserver) &&
+                        !string.Equals(liveVolume.GetProperty("svm").GetProperty("name").GetString(),
+                            map.Vserver, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("ONTAP volume/SVM identity changed; absence is not verified.");
+            }
+
             // Fetch snapshots (follow pagination)
             var snapshotNames = new List<string>();
+            var visitedPages = new HashSet<string>(StringComparer.Ordinal);
             string? nextHref = $"storage/volumes/{volumeUuid}/snapshots?fields=name";
             while (!string.IsNullOrEmpty(nextHref))
             {
-                var resp = await client.GetAsync(baseUrl + nextHref, ct);
+                // ONTAP next links may be root-relative (/api/...), API-relative
+                // or absolute. Never append /api/ twice or send auth off-controller.
+                var apiBase = new Uri(baseUrl, UriKind.Absolute);
+                var page = new Uri(apiBase, nextHref);
+                var snapshotPath = apiBase.AbsolutePath.TrimEnd('/') +
+                    "/storage/volumes/" + volumeUuid + "/snapshots";
+                if (page.Scheme != apiBase.Scheme || page.Host != apiBase.Host ||
+                    page.Port != apiBase.Port || !string.IsNullOrEmpty(page.UserInfo) ||
+                    !string.IsNullOrEmpty(page.Fragment) ||
+                    !string.Equals(page.AbsolutePath, snapshotPath, StringComparison.Ordinal))
+                    throw new InvalidDataException("ONTAP snapshot pagination returned an unexpected endpoint.");
+                if (!visitedPages.Add(page.AbsoluteUri))
+                    throw new InvalidDataException("ONTAP snapshot pagination repeated a page; absence is not verified.");
+                using var resp = await client.GetAsync(page, ct);
                 var txt = await resp.Content.ReadAsStringAsync(ct);
                 if (!resp.IsSuccessStatusCode)
                     _logger.LogWarning("Snapshot list page failed: {Status} {Body}", resp.StatusCode, txt);
@@ -267,6 +337,11 @@ namespace BareProx.Services
 
                 using var doc = JsonDocument.Parse(txt);
                 var root = doc.RootElement;
+
+                if (requireExactVolume &&
+                    (!root.TryGetProperty("records", out var verifiedRecords) ||
+                     verifiedRecords.ValueKind != JsonValueKind.Array))
+                    throw new InvalidDataException("ONTAP snapshot listing is incomplete; absence is not verified.");
 
                 if (root.TryGetProperty("records", out var recs) && recs.ValueKind == JsonValueKind.Array)
                 {
@@ -283,6 +358,8 @@ namespace BareProx.Services
                     next.TryGetProperty("href", out var hrefProp))
                 {
                     nextHref = hrefProp.GetString();
+                    if (requireExactVolume && string.IsNullOrWhiteSpace(nextHref))
+                        throw new InvalidDataException("ONTAP returned an empty next-page link; absence is not verified.");
                 }
                 else
                 {
@@ -842,7 +919,9 @@ namespace BareProx.Services
        SnapshotCreateBody body,
        string? volumeUuid,
        string? svmName,                          // <- NEW: optional SVM hint
-       CancellationToken ct = default)
+       CancellationToken ct = default,
+       bool retryMigrationDns = false,
+       bool verifyBackupCloneReadiness = false)
         {
             using var scope = _logger.BeginScope(new Dictionary<string, object?>
             {
@@ -862,9 +941,243 @@ namespace BareProx.Services
                 .FirstOrDefaultAsync(c => c.Id == controllerId, ct)
                 ?? throw new Exception($"NetApp controller {controllerId} not found.");
 
-            var http = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
+            using var http = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
             if (!baseUrl.EndsWith("/")) baseUrl += "/";
 
+            if (verifyBackupCloneReadiness) http.BaseAddress = new Uri(baseUrl);
+            using var migrationHttp = retryMigrationDns
+                ? new MigrationSnapshotHttpClient(http, _logger) : null;
+
+            string uuid = await ResolveSnapshotVolumeUuidAsync(http, migrationHttp, baseUrl,
+                controllerId, volumeName, volumeUuid, svmName, ct);
+            Guid exactVolume = Guid.Empty;
+            if (verifyBackupCloneReadiness)
+            {
+                if (!Guid.TryParse(uuid, out exactVolume) || exactVolume == Guid.Empty)
+                    throw new InvalidDataException("Backup snapshot requires a valid ONTAP volume UUID.");
+                // Guests may already be paused. Recheck once, then let normal backup
+                // cleanup resume guests if file clone activity began after preflight.
+                await RequireBackupSnapshotReadyAsync(http, exactVolume, ct);
+            }
+
+            // --- POST snapshot ---
+            var snapshotUrl = $"{baseUrl}storage/volumes/{uuid}/snapshots";
+            var jsonPayload = Newtonsoft.Json.JsonConvert.SerializeObject(body);
+            _logger.LogDebug("POST {Url} payload: {Payload}", snapshotUrl, jsonPayload);
+
+            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+            using var resp = migrationHttp is not null
+                ? await migrationHttp.PostAsync(snapshotUrl, jsonPayload, ct)
+                : await http.PostAsync(snapshotUrl, content, ct);
+            var respTxt = await resp.Content.ReadAsStringAsync(ct);
+
+            if (!resp.IsSuccessStatusCode)
+                _logger.LogWarning("Snapshot POST failed (controller {ControllerId}, volUuid {Uuid}): {Status} {Body}",
+                    controllerId, uuid, resp.StatusCode, respTxt);
+
+            if (!resp.IsSuccessStatusCode && IsSnapshotCloneBlocker(respTxt))
+                throw new NativeOntapSnapshotCloneBusyRejectedException(
+                    "ONTAP explicitly rejected the snapshot POST because snapshot-backed file clones are present.");
+            resp.EnsureSuccessStatusCode();
+
+            if (verifyBackupCloneReadiness)
+                await ConfirmBackupSnapshotAsync(http, exactVolume, body.Name, resp.StatusCode, respTxt, ct);
+        }
+
+        private async Task ConfirmBackupSnapshotAsync(HttpClient http, Guid volumeUuid, string snapshotName,
+            HttpStatusCode status, string responseBody, CancellationToken ct)
+        {
+            // Guests may still be paused. Bound confirmation and let backup cleanup
+            // resume them if ONTAP cannot prove completion in this window.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(30));
+            var token = deadline.Token;
+            try
+            {
+                if (status == HttpStatusCode.Accepted)
+                {
+                    using var accepted = JsonDocument.Parse(responseBody);
+                    if (!accepted.RootElement.TryGetProperty("job", out var job) ||
+                        job.ValueKind != JsonValueKind.Object ||
+                        !job.TryGetProperty("uuid", out var jobUuid) ||
+                        jobUuid.ValueKind != JsonValueKind.String ||
+                        !jobUuid.TryGetGuid(out var jobId) || jobId == Guid.Empty)
+                        throw new InvalidDataException($"ONTAP accepted snapshot '{snapshotName}' without a valid job UUID.");
+
+                    _logger.LogInformation("ONTAP accepted snapshot {SnapshotName} on volume {VolumeUuid} as job {OntapJobId}.",
+                        snapshotName, volumeUuid, jobId);
+                    await WaitForBackupSnapshotJobAsync(http, jobId, token);
+                }
+                else if (status != HttpStatusCode.Created)
+                {
+                    throw new InvalidDataException($"ONTAP returned unexpected HTTP {(int)status} for snapshot '{snapshotName}'.");
+                }
+
+                while (await MigrationSourceManifestService.FindSnapshotAsync(http, volumeUuid, snapshotName, token) is null)
+                    await Task.Delay(TimeSpan.FromSeconds(1), token);
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"ONTAP did not confirm snapshot '{snapshotName}' on volume {volumeUuid:D} within 30 seconds.", ex);
+            }
+        }
+
+        private static async Task WaitForBackupSnapshotJobAsync(HttpClient http, Guid jobId, CancellationToken ct)
+        {
+            while (true)
+            {
+                using var reply = await MigrationHttpReadRetry.GetAsync(
+                    http, $"cluster/jobs/{jobId:D}?fields=state,code,message", ct);
+                reply.EnsureSuccessStatusCode();
+                using var result = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
+                var job = result.RootElement;
+                var state = job.GetProperty("state").GetString();
+                var code = job.TryGetProperty("code", out var codeField) ? codeField.ToString() : "";
+                if (state == "success" && code is "" or "0")
+                    return;
+                if (state is not ("queued" or "running" or "paused"))
+                {
+                    var message = job.TryGetProperty("message", out var detail) ? detail.GetString() : null;
+                    var error = $"ONTAP snapshot job {jobId:D} reported '{state}' (code {code}). {message}";
+                    if (state == "failure" && message is not null && IsSnapshotCloneBlocker(message))
+                        throw new NativeOntapSnapshotCloneBusyRejectedException(error);
+                    throw new InvalidOperationException(error);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+
+        private static bool IsSnapshotCloneBlocker(string message) =>
+            message.Contains("Snapshot operation not allowed due to clones backed by snapshots", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("Volume has clones backed by snapshots", StringComparison.OrdinalIgnoreCase);
+
+        public async Task<string> WaitForBackupSnapshotReadyAsync(int controllerId, string volumeName,
+            string? volumeUuid, string? svmName, TimeSpan maximumWait, Func<CancellationToken, Task> checkCancelled,
+            Func<int, CancellationToken, Task> reportWaiting, CancellationToken ct)
+        {
+            await using var db = await _dbf.CreateDbContextAsync(ct);
+            var controller = await db.NetappControllers.AsNoTracking()
+                .SingleAsync(c => c.Id == controllerId, ct);
+            using var http = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
+            http.BaseAddress = new Uri(baseUrl);
+            string uuid = await ResolveSnapshotVolumeUuidAsync(http, null, baseUrl,
+                controllerId, volumeName, volumeUuid, svmName, ct);
+            if (!Guid.TryParse(uuid, out var exactVolume) || exactVolume == Guid.Empty)
+                throw new InvalidDataException("Backup snapshot requires a valid ONTAP volume UUID.");
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(maximumWait);
+            BackupCloneReadiness? last = null;
+            try
+            {
+                while (true)
+                {
+                    await checkCancelled(deadline.Token);
+                    last = await ReadBackupSnapshotReadinessAsync(http, exactVolume, deadline.Token);
+                    if (last.Busy == 0)
+                    {
+                        await checkCancelled(deadline.Token);
+                        return uuid;
+                    }
+                    await reportWaiting(last.Busy, deadline.Token);
+                    await Task.Delay(NativeOntapSnapshotSplitWait.PollInterval, deadline.Token);
+                }
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"ONTAP clone readiness timed out after {maximumWait.TotalMinutes:0} minutes for volume '{volumeName}' ({exactVolume:D}). Last observation: {last?.Description ?? "split/owner status not verified"}.", ex);
+            }
+        }
+
+        public async Task RequireBackupSnapshotReadyAsync(int controllerId, string volumeUuid, CancellationToken ct)
+        {
+            if (!Guid.TryParse(volumeUuid, out var exactVolume) || exactVolume == Guid.Empty)
+                throw new InvalidDataException("Backup snapshot requires a valid ONTAP volume UUID.");
+
+            await using var db = await _dbf.CreateDbContextAsync(ct);
+            var controller = await db.NetappControllers.AsNoTracking().SingleAsync(c => c.Id == controllerId, ct);
+            using var http = _authService.CreateAuthenticatedClient(controller, out var baseUrl);
+            http.BaseAddress = new Uri(baseUrl);
+            await RequireBackupSnapshotReadyAsync(http, exactVolume, ct);
+        }
+
+        private static async Task RequireBackupSnapshotReadyAsync(HttpClient http, Guid volumeUuid, CancellationToken ct)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(15));
+            try
+            {
+                var busy = await ReadBackupSnapshotReadinessAsync(http, volumeUuid, deadline.Token);
+                if (busy.Busy > 0)
+                    throw new NativeOntapSnapshotCloneBusyRejectedException(
+                        $"ONTAP volume {volumeUuid:D} is not ready: {busy.Description}. Backup preparation was stopped.");
+            }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+            {
+                throw new TimeoutException($"Could not verify snapshot readiness for ONTAP volume {volumeUuid:D}.", ex);
+            }
+        }
+
+        private sealed record BackupCloneReadiness(int? PendingSplits, int SisOwners)
+        {
+            public int Busy => checked(PendingSplits.GetValueOrDefault() + SisOwners);
+            public string Description => $"pending file-clone splits: {PendingSplits?.ToString() ?? "not applicable (FlexGroup)"}, SIS snapshot owners: {SisOwners}";
+        }
+
+        private static async Task<BackupCloneReadiness> ReadBackupSnapshotReadinessAsync(HttpClient http, Guid volumeUuid, CancellationToken ct)
+        {
+            using var reply = await http.GetAsync($"storage/volumes/{volumeUuid:D}?fields=uuid,name,state,type,style", ct);
+            reply.EnsureSuccessStatusCode();
+            using var result = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(ct));
+            var volume = result.RootElement;
+            if (!volume.GetProperty("uuid").TryGetGuid(out var returnedUuid) || returnedUuid != volumeUuid)
+                throw new InvalidDataException($"ONTAP did not confirm the backup volume UUID {volumeUuid:D}.");
+
+            var state = volume.GetProperty("state").GetString();
+            var type = volume.GetProperty("type").GetString();
+            if (state != "online" || type != "rw")
+                throw new InvalidOperationException(
+                    $"ONTAP volume '{volume.GetProperty("name").GetString()}' must be online and read/write to create a backup snapshot (state: {state}, type: {type}).");
+
+            // Both signals are required. A clone split may be active before the
+            // snapshot lists a SIS Clone owner, or an owner may remain after
+            // pending_splits reaches zero.
+            var name = volume.GetProperty("name").GetString();
+            var style = volume.TryGetProperty("style", out var styleValue) && styleValue.ValueKind == JsonValueKind.String
+                ? styleValue.GetString() : null;
+            int? pendingSplits = null;
+            if (style == "flexvol")
+            {
+                try
+                {
+                    pendingSplits = (await NativeOntapSnapshotSplitWait.ReadStatusAsync(http, volumeUuid, ct)).PendingSplits;
+                }
+                catch (HttpRequestException ex) when (ex.StatusCode.HasValue)
+                {
+                    var hint = ex.StatusCode.Value is HttpStatusCode.NotFound or HttpStatusCode.NotImplemented
+                        ? "The split-status endpoint may be unsupported (introduced in ONTAP 9.10)."
+                        : ex.StatusCode.Value is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized
+                            ? "Check ONTAP REST permissions for the split-status endpoint."
+                            : "Check ONTAP version (9.10 or later), endpoint support and REST permissions.";
+                    throw new InvalidOperationException(
+                        $"Cannot verify file-clone split status for FlexVol '{name}' ({volumeUuid:D}): ONTAP split-status API returned HTTP {(int)ex.StatusCode.Value} ({ex.StatusCode}). {hint} Backup stopped; unknown is not zero.", ex);
+                }
+            }
+            else if (style != "flexgroup")
+                throw new InvalidDataException($"Cannot verify clone readiness for volume '{name}' ({volumeUuid:D}): unknown volume style '{style ?? "missing"}'.");
+
+            // FlexGroup does not support REST SIS file-clone creation; its
+            // split endpoint is not required. Still verify snapshot owners.
+            var owners = await NativeOntapSnapshotSplitWait.ReadSisCloneOwnerCountAsync(http, volumeUuid, ct);
+            return new BackupCloneReadiness(pendingSplits, owners);
+        }
+
+        private async Task<string> ResolveSnapshotVolumeUuidAsync(HttpClient http,
+            MigrationSnapshotHttpClient? migrationHttp, string baseUrl, int controllerId,
+            string volumeName, string? volumeUuid, string? svmName, CancellationToken ct)
+        {
             // --- Resolve volume UUID (prefer provided UUID) ---
             string? uuid = volumeUuid;
 
@@ -876,7 +1189,9 @@ namespace BareProx.Services
                     : $"storage/volumes?name={Uri.EscapeDataString(volumeName)}&svm.name={Uri.EscapeDataString(svmName)}&fields=uuid,svm.name,name&max_records=2";
 
                 var lookupUrl = baseUrl + lookupPath;
-                var lookupResp = await http.GetAsync(lookupUrl, ct);
+                using var lookupResp = migrationHttp is not null
+                    ? await migrationHttp.GetAsync(lookupUrl, ct)
+                    : await http.GetAsync(lookupUrl, ct);
                 var lookupTxt = await lookupResp.Content.ReadAsStringAsync(ct);
 
                 if (!lookupResp.IsSuccessStatusCode)
@@ -889,6 +1204,11 @@ namespace BareProx.Services
                 using var lookupDoc = JsonDocument.Parse(lookupTxt);
                 if (!lookupDoc.RootElement.TryGetProperty("records", out var records) || records.ValueKind != JsonValueKind.Array)
                     throw new Exception("Unexpected NetApp API response format for volume lookup.");
+
+                if (lookupDoc.RootElement.TryGetProperty("_links", out var links) &&
+                    links.ValueKind == JsonValueKind.Object && links.TryGetProperty("next", out var next) &&
+                    next.ValueKind != JsonValueKind.Null)
+                    throw new InvalidDataException("ONTAP volume lookup was incomplete. Supply the exact volume UUID.");
 
                 var count = records.GetArrayLength();
                 if (count == 0)
@@ -918,7 +1238,9 @@ namespace BareProx.Services
             {
                 // Optional verification of the UUID
                 var verifyUrl = $"{baseUrl}storage/volumes/{uuid}?fields=uuid,svm.name,name";
-                var verifyResp = await http.GetAsync(verifyUrl, ct);
+                using var verifyResp = migrationHttp is not null
+                    ? await migrationHttp.GetAsync(verifyUrl, ct)
+                    : await http.GetAsync(verifyUrl, ct);
                 var verifyTxt = await verifyResp.Content.ReadAsStringAsync(ct);
 
                 if (!verifyResp.IsSuccessStatusCode)
@@ -929,23 +1251,9 @@ namespace BareProx.Services
                 }
             }
 
-            // --- POST snapshot ---
-            var snapshotUrl = $"{baseUrl}storage/volumes/{uuid}/snapshots";
-            var jsonPayload = Newtonsoft.Json.JsonConvert.SerializeObject(body);
-            _logger.LogDebug("POST {Url} payload: {Payload}", snapshotUrl, jsonPayload);
-
-            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
-            var resp = await http.PostAsync(snapshotUrl, content, ct);
-            var respTxt = await resp.Content.ReadAsStringAsync(ct);
-
-            if (!resp.IsSuccessStatusCode)
-                _logger.LogWarning("Snapshot POST failed (controller {ControllerId}, volUuid {Uuid}): {Status} {Body}",
-                    controllerId, uuid, resp.StatusCode, respTxt);
-
-            resp.EnsureSuccessStatusCode();
+            return uuid!;
         }
-
-
 
     }
 }
+

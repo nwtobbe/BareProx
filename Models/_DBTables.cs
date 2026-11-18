@@ -6,15 +6,15 @@
  * This file is part of BareProx.
  *
  * BareProx is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
+ * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, version 3.
  *
  * BareProx is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * GNU Affero General Public License for more details.
  *
- * You should have received a copy of the GNU General Public License
+ * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
@@ -63,10 +63,17 @@ namespace BareProx.Models
         public string? DefaultRecipients { get; set; }  // comma-separated
 
         public bool OnBackupSuccess { get; set; }
-        public bool OnBackupFailure { get; set; } = true;
+        public bool OnBackupFailure { get; set; } = true; // Legacy preference
+        [MaxLength(16)]
+        public string? BackupNotificationSeverity { get; set; }
         public bool OnRestoreSuccess { get; set; }
         public bool OnRestoreFailure { get; set; } = true;
         public bool OnWarnings { get; set; } = true;
+
+        // Null retains the original all-topics behavior on existing installations.
+        // Empty means no system-alert topics selected.
+        [MaxLength(512)]
+        public string? AlertTopics { get; set; }
 
         // "Info" | "Warning" | "Error" | "Critical"
         [MaxLength(16)]
@@ -120,6 +127,7 @@ namespace BareProx.Models
         public string IpAddress { get; set; } = null!;
 
         public bool IsPrimary { get; set; }
+        public string? ClusterUuid { get; set; }
 
         // New properties:
         public string Username { get; set; } = null!;
@@ -209,7 +217,9 @@ namespace BareProx.Models
         public string? LockRetentionUnit { get; set; }
         public bool NotificationsEnabled { get; set; } = true;
         public bool NotifyOnSuccess { get; set; }
-        public bool NotifyOnError { get; set; }
+        public bool NotifyOnError { get; set; } // Legacy preference
+        [MaxLength(16)]
+        public string? NotificationSeverity { get; set; }
         public string? NotificationEmails { get; set; }
     }
 
@@ -336,86 +346,4 @@ namespace BareProx.Models
         public int Warn { get; set; }
         public string? Period { get; set; }
     }
-    public class MigrationSelection
-    {
-        public int Id { get; set; }
-
-        // Which cluster the selection applies to
-        public int ClusterId { get; set; }
-
-        // The chosen host within that cluster
-        public int ProxmoxHostId { get; set; }
-
-        // The chosen datastore identifier (matches ProxSelectedStorage.StorageIdentifier)
-        public int? SelectedNetappVolumeId { get; set; }
-        public string StorageIdentifier { get; set; } = string.Empty;
-
-        // Per-cluster migration concurrency settings.
-        [Range(1, 8)]
-        public int MaxParallelMigrations { get; set; } = 4;
-        [Range(1, 8)]
-        public int MaxParallelCutovers { get; set; } = 1;
-
-        // Per-cluster automatic migration timeouts, in minutes.
-        [Range(5, 120)]
-        public int GuestPrepTimeoutMinutes { get; set; } = 35;
-        [Range(1, 120)]
-        public int VmwareShutdownTimeoutMinutes { get; set; } = 15;
-        [Range(5, 180)]
-        public int GuestAgentStartupTimeoutMinutes { get; set; } = 90;
-        [Range(5, 180)]
-        public int GuestVerificationTimeoutMinutes { get; set; } = 90;
-
-        public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
-    }
-
-    public class MigrationQueueItem
-    {
-        [Key] public int Id { get; set; }
-
-        public int? VmId { get; set; }
-        [MaxLength(200)] public string? Name { get; set; }
-        [MaxLength(100)] public string? CpuType { get; set; }
-        // Prefer storing memory in MiB so we can write it straight to Proxmox.
-        public int? MemoryMiB { get; set; }
-        public int? Sockets { get; set; }
-        public int? Cores { get; set; }
-
-        [MaxLength(100)] public string? OsType { get; set; }
-
-        public bool PrepareVirtio { get; set; }
-        public bool MountVirtioIso { get; set; }
-        [MaxLength(500)] public string? VirtioIsoName { get; set; }
-
-        [MaxLength(100)] public string? ScsiController { get; set; }
-        [MaxLength(1024)] public string? VmxPath { get; set; }
-
-        [MaxLength(100)] public string? Uuid { get; set; }
-        public bool Uefi { get; set; }
-        [MaxLength(512)] public string? GuestUsername { get; set; }
-        public string? EncryptedGuestPassword { get; set; }
-
-        // JSON blobs for arrays
-        public string DisksJson { get; set; } = "[]";
-        public string NicsJson { get; set; } = "[]";
-
-        [MaxLength(40)] public string Status { get; set; } = "Queued"; // Queued / Processing / Done / Failed
-        public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
-
-    }
-
-    public class MigrationQueueLog
-    {
-        public int Id { get; set; }
-
-        public int ItemId { get; set; }                 // Historical migration ID; logs survive item deletion
-        [MaxLength(200)] public string? ServerName { get; set; } // Persisted VM name independent of queue records
-        public DateTime Utc { get; set; } = DateTime.UtcNow;
-
-        [MaxLength(16)] public string Level { get; set; } = "Info";  // Info | Warning | Error
-        [MaxLength(64)] public string Step { get; set; } = "";      // e.g. CheckVmid, Symlink[0]
-        [MaxLength(2000)] public string Message { get; set; } = "";
-        public string? DataJson { get; set; }                         // optional payload/context
-    }
-
 }

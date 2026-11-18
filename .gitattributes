@@ -66,3 +66,10 @@
 wwwroot/downloads/virtio/**/*.inf -text
 wwwroot/downloads/virtio/**/*.cat -text
 wwwroot/downloads/virtio/**/*.sys -text
+# Bash scripts must be checked out with Unix LF even when Git for Windows
+# has core.autocrlf=true; CRLF makes set -euo pipefail fail in WSL.
+*.sh text eol=lf
+# Offline package metadata must remain Unix LF in Windows checkouts.
+# Without this, the guest shell receives a trailing CR in manifest values.
+wwwroot/downloads/linux/**/bundle.properties text eol=lf
+wwwroot/downloads/linux/**/SHA256SUMS text eol=lf

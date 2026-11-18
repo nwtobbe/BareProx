@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using System.ComponentModel.DataAnnotations;
 
 namespace BareProx.Models
@@ -30,23 +29,53 @@ namespace BareProx.Models
         public string UserName { get; set; } = "";
         public string Email { get; set; } = "";
         public bool IsLocked { get; set; }
+        public bool TwoFactorEnabled { get; set; }
+        public bool TwoFactorRequired { get; set; }
         public DateTime? LockoutEnd { get; set; }
+        public List<string> Roles { get; set; } = new();
     }
 
     // For creating
     public class CreateUserVm
     {
         [Required] public string UserName { get; set; } = "";
-        [Required][EmailAddress] public string Email { get; set; } = "";
+        [EmailAddress] public string? Email { get; set; }
         [Required][DataType(DataType.Password)] public string Password { get; set; } = "";
+        public bool RequireTwoFactor { get; set; }
+        public List<string> Roles { get; set; } = new();
     }
 
     // For editing email & lock
     public class EditUserVm
     {
         [Required] public string Id { get; set; } = "";
-        [Required][EmailAddress] public string Email { get; set; } = "";
+        [EmailAddress] public string? Email { get; set; }
         public bool Lock { get; set; }
+        public bool? RequireTwoFactor { get; set; }
+        public List<string> Roles { get; set; } = new();
+    }
+
+    public sealed class UsersAdministrationVm
+    {
+        public List<UserListItemVm> Users { get; set; } = new();
+        public int PasswordRequiredLength { get; set; }
+        public int PasswordRequiredUniqueChars { get; set; }
+        public bool PasswordRequireDigit { get; set; }
+        public bool PasswordRequireLowercase { get; set; }
+        public bool PasswordRequireUppercase { get; set; }
+        public bool PasswordRequireNonAlphanumeric { get; set; }
+    }
+
+    public sealed class RolePermissionsVm
+    {
+        public Dictionary<string, string[]> RolePermissions { get; set; } = new();
+        public List<string> AvailablePermissions { get; set; } = new();
+    }
+
+    public sealed class EditRolePermissionsVm
+    {
+        [Required] public string RoleName { get; set; } = "";
+        public List<string> Permissions { get; set; } = new();
     }
 
     // For password change

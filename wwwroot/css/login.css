@@ -1,0 +1,173 @@
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* BareProx sign-in layout. */
+:root {
+    --login-panel-bg: rgb(12 27 43 / .88);
+    --login-wallpaper-tint: linear-gradient(180deg, transparent 40%, rgb(4 14 25 / .54));
+}
+
+:root[data-bareprox-theme="light"] {
+    --login-panel-bg: var(--app-panel);
+    --login-wallpaper-tint: linear-gradient(180deg,
+        color-mix(in srgb, var(--app-bg) 35%, transparent),
+        color-mix(in srgb, var(--app-side) 68%, transparent));
+}
+* { box-sizing: border-box; }
+html { min-height: 100%; font-size: 16px; }
+body.bareprox-login {
+    min-height: 100vh;
+    margin: 0;
+    background: var(--app-bg);
+    color: var(--app-ink);
+    font-family: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
+}
+.login-wallpaper {
+    position: fixed;
+    inset: 0;
+    background: var(--app-bg) url("../Pics/login-background.webp") center 49% / cover no-repeat;
+    pointer-events: none;
+}
+.login-wallpaper::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--login-wallpaper-tint);
+}
+/* Brand is positioned independently of the responsive wallpaper. */
+.login-brand {
+    position: absolute;
+    z-index: 2;
+    top: clamp(22px, 3.5vw, 44px);
+    left: clamp(20px, 3.5vw, 50px);
+    color: #fff;
+    font-size: clamp(1.7rem, 2.5vw, 2.4rem);
+    line-height: 1;
+    letter-spacing: -.045em;
+    white-space: nowrap;
+    text-shadow: 0 2px 15px rgba(0, 15, 30, .3);
+}
+:root[data-bareprox-theme="light"] .login-brand {
+    color: var(--app-ink);
+    text-shadow: 0 1px 12px rgb(255 255 255 / .85);
+}
+
+.login-brand strong { font-weight: 700; }
+.login-brand span { font-weight: 300; }
+.login-stage {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: 24px 18px;
+}
+.login-panel {
+    width: min(100%, 395px);
+    padding: 25px 29px 27px;
+    border: 1px solid var(--app-control-border);
+    border-radius: 18px;
+    background: var(--login-panel-bg);
+    box-shadow: 0 20px 65px rgba(0, 12, 28, .36);
+    -webkit-backdrop-filter: blur(16px) saturate(115%);
+    backdrop-filter: blur(16px) saturate(115%);
+}
+.login-kicker {
+    margin: 0 0 6px;
+    color: var(--app-muted);
+    font-size: .75rem;
+    font-weight: 600;
+    letter-spacing: .11em;
+    text-transform: uppercase;
+}
+.login-panel h1 {
+    margin: 0 0 19px;
+    color: var(--app-ink);
+    font-size: 1.55rem;
+    line-height: 1.2;
+    font-weight: 650;
+}
+.login-field .form-label {
+    margin-bottom: 6px;
+    font-size: .83rem;
+    font-weight: 550;
+    color: var(--app-ink);
+}
+.login-field .form-control {
+    min-height: 43px;
+    border: 1px solid var(--app-control-border);
+    border-radius: 8px;
+    background: var(--app-control);
+    color: var(--app-ink);
+    font-size: .93rem;
+}
+.login-field .form-control::placeholder { color: var(--app-muted); }
+.login-field .form-control:focus {
+    border-color: var(--app-accent);
+    background: var(--app-control);
+    color: var(--app-ink);
+    box-shadow: 0 0 0 3px rgba(109, 180, 245, .19);
+}
+.login-remember { color: var(--app-ink); font-size: .84rem; }
+.login-remember .form-check-input { background-color: var(--app-control); border-color: var(--app-control-border); }
+.login-remember .form-check-input:checked { background-color: var(--app-checked-bg); border-color: var(--app-checked-bg); }
+.login-submit {
+    min-height: 44px;
+    border-radius: 8px;
+    border-color: var(--app-accent);
+    background: var(--app-accent);
+    color: var(--app-on-accent);
+    font-weight: 650;
+    transition: background .15s ease, box-shadow .15s ease;
+}
+.login-submit:hover, .login-submit:focus { background: color-mix(in srgb, var(--app-accent) 90%, var(--app-ink)); border-color: var(--app-accent); color: var(--app-on-accent); }
+.login-secondary {
+    --bs-btn-color: var(--app-ink);
+    --bs-btn-bg: var(--app-control);
+    --bs-btn-border-color: var(--app-control-border);
+    --bs-btn-hover-color: var(--app-ink);
+    --bs-btn-hover-bg: var(--app-hover);
+    --bs-btn-hover-border-color: var(--app-accent);
+    --bs-btn-active-color: var(--app-ink);
+    --bs-btn-active-bg: var(--app-hover);
+    --bs-btn-active-border-color: var(--app-accent);
+    --bs-btn-border-radius: 8px;
+    --bs-btn-font-size: .84rem;
+    min-height: 38px;
+}
+.login-submit:focus-visible, .login-secondary:focus-visible, .login-field .form-control:focus-visible,
+.login-remember .form-check-input:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 2px;
+}
+.login-errors:empty { display: none; }
+.login-errors, .login-field .text-danger { color: var(--app-danger) !important; }
+@media (max-width: 600px), (max-height: 670px) {
+    .login-wallpaper { background-position: center 46%; }
+    .login-stage { padding: 92px 14px 24px; }
+    .login-brand { top: 22px; left: 20px; }
+    .login-panel { padding: 22px; border-radius: 15px; }
+}
+@media (max-height: 500px) {
+    .login-stage { align-items: flex-start; }
+}
+@media (prefers-reduced-motion: reduce) { .login-submit { transition: none; } }

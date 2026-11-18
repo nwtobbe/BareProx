@@ -1,0 +1,63 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@{
+    ViewData["Title"] = "Restart BareProx";
+    Layout = "_SetupLayout";
+}
+<section class="setup-shell" aria-labelledby="setup-title">
+    <div class="setup-main">
+        <div class="setup-steps" aria-label="Setup progress">
+            <span class="setup-step is-complete">01 · Database</span>
+            <span class="setup-step is-current" aria-current="step">02 · Restart</span>
+            <span class="setup-step">03 · Administrator</span>
+        </div>
+        <p class="setup-eyebrow">Step two of three</p>
+        <h1 id="setup-title" class="setup-title">Database settings saved</h1>
+        <p class="setup-lead">The SQLite configuration is ready. BareProx needs one application restart to create its database tables, register authentication and prepare the Administrator setup.</p>
+
+        <div class="setup-success" role="status">Database configuration saved successfully.</div>
+
+        <form asp-controller="Setup" asp-action="RestartNow" method="post">
+            @Html.AntiForgeryToken()
+            <div class="setup-action-row">
+                <button class="setup-primary-button" type="submit">Restart BareProx <span aria-hidden="true">↻</span></button>
+            </div>
+        </form>
+        <p class="setup-help mt-3">This restarts the BareProx <strong>application</strong>, not your server. A Docker restart policy or service manager must be configured to start BareProx again.</p>
+        <div class="setup-divider"></div>
+        <h2 class="h6 fw-semibold mb-2">Restarting manually?</h2>
+        <p class="setup-info mb-3">You can instead restart the BareProx container or service yourself. Once it is running again, open the Administrator setup page.</p>
+        <a class="setup-secondary-button d-inline-block" asp-controller="Setup" asp-action="Admin">Open Administrator setup</a>
+    </div>
+    <aside class="setup-aside" aria-label="Restart guidance">
+        <div>
+            <p class="setup-aside-kicker">Database ready</p>
+            <h2>What happens on restart?</h2>
+            <ol class="setup-checklist">
+                <li><span class="setup-list-number" aria-hidden="true">1</span><span>The BareProx application shuts down gracefully.</span></li>
+                <li><span class="setup-list-number" aria-hidden="true">2</span><span>Your process supervisor starts it again and initializes the database.</span></li>
+                <li><span class="setup-list-number" aria-hidden="true">3</span><span>The first Administrator account can be created and used to sign in.</span></li>
+            </ol>
+        </div>
+        <div class="setup-note">The restart action is only available during first-run setup and requires the database configuration to have been saved.</div>
+    </aside>
+</section>

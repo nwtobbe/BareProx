@@ -1,5 +1,25 @@
 ﻿
 # syntax=docker/dockerfile:1.4
+# /*
+#  * BareProx - Backup and Restore Automation for Proxmox using NetApp
+#  *
+#  * Copyright (C) 2025-2026 Tobias Modig
+#  *
+#  * This file is part of BareProx.
+#  *
+#  * BareProx is free software: you can redistribute it and/or modify
+#  * it under the terms of the GNU Affero General Public License as published by
+#  * the Free Software Foundation, version 3.
+#  *
+#  * BareProx is distributed in the hope that it will be useful,
+#  * but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+#  * GNU Affero General Public License for more details.
+#  *
+#  * You should have received a copy of the GNU Affero General Public License
+#  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+#  */
+
 
 ### 1) Build stage - .NET 10 SDK
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
@@ -18,14 +38,6 @@ RUN dotnet restore BareProx.csproj \
 # Copy source
 COPY . ./
 
-# Build Windows guest preparation executable
-RUN dotnet publish BareProx.GuestPrep/BareProx.GuestPrep.csproj \
-    -c Release \
-    -r win-x64 \
-    --self-contained true \
-    -p:PublishSingleFile=true \
-    -o /tmp/bareprox-guestprep
-
 # Publish self-contained with ReadyToRun
 RUN dotnet publish BareProx.csproj \
     -c Release \
@@ -35,13 +47,6 @@ RUN dotnet publish BareProx.csproj \
     -p:PublishTrimmed=false \
     -p:PublishReadyToRun=true \
     -o /app/publish
-
-# Include the Windows helper in BareProx downloads
-RUN mkdir -p /app/publish/wwwroot/downloads \
-    && cp /tmp/bareprox-guestprep/BareProx.GuestPrep.exe \
-          /app/publish/wwwroot/downloads/ \
-    && cp BareProx.GuestPrep/THIRD-PARTY-NOTICES.txt \
-          /app/publish/wwwroot/downloads/
 
 ### 2) Runtime stage
 FROM mcr.microsoft.com/dotnet/runtime-deps:10.0 AS runtime
@@ -55,6 +60,7 @@ RUN apt-get update \
         ca-certificates \
         tzdata \
         curl \
+        iputils-ping \
     && update-ca-certificates \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -73,7 +79,8 @@ USER bareprox
 
 EXPOSE 443
 
-ENV ASPNETCORE_URLS="https://+:443" \
+ENV ASPNETCORE_HTTP_PORTS="" \
+    ASPNETCORE_HTTPS_PORTS="" \
     DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=false \
     DOTNET_EnableDiagnostics=0 \
     DOTNET_ENVIRONMENT=Production

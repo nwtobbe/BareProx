@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using BareProx.Data;
 using BareProx.Models;
@@ -125,15 +124,18 @@ namespace BareProx.Services.Proxmox.Snapshots
             var url = $"https://{hostAddress}:8006/api2/json/nodes/{escNode}/qemu/{vmid}/snapshot";
 
             using var resp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, ct);
+            resp.EnsureSuccessStatusCode();
             var json = await resp.Content.ReadAsStringAsync(ct);
 
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
-                return false;
+                throw new InvalidDataException("Proxmox snapshot list could not be verified.");
 
             foreach (var item in data.EnumerateArray())
             {
-                var name = item.TryGetProperty("name", out var n) ? n.GetString() : null;
+                if (!item.TryGetProperty("name", out var n) || n.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(n.GetString()))
+                    throw new InvalidDataException("Proxmox snapshot list contains an invalid entry.");
+                var name = n.GetString();
                 if (string.Equals(name, snapshotName, StringComparison.OrdinalIgnoreCase))
                     return true;
             }

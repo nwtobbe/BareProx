@@ -1,20 +1,20 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
  * BareProx is free software: you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
+ * it under the terms of the GNU Affero General Public License as published by
  * the Free Software Foundation, version 3.
  *
  * BareProx is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
- * GNU General Public License for more details.
+ * GNU Affero General Public License for more details.
  *
- * You should have received a copy of the GNU General Public License
+ * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
@@ -25,13 +25,22 @@ namespace BareProx.Models
 {
     public class MigrationSettingsViewModel
     {
-        [Range(1, 8)]
-        [Display(Name = "Parallel migrations")]
-        public int MaxParallelMigrations { get; set; } = 4;
+        // Per-cluster minimum for automatically suggested Proxmox VMIDs.
+        // The wizard may still accept an explicitly chosen free VMID below it.
+        [Range(100, 999999999)]
+        [Display(Name = "Starting VMID")]
+        public int StartingVmId { get; set; } = 300;
 
-        [Range(1, 8)]
-        [Display(Name = "Parallel automated cutovers")]
-        public int MaxParallelCutovers { get; set; } = 1;
+        [Range(0, MigrationDiskVerificationPreference.MaxSelectableHundredths,
+            ErrorMessage = "Choose a disk verification percentage between 0% and 1%.")]
+        [Display(Name = "Disk verification")]
+        public int? DiskVerificationHundredths { get; set; }
+
+        public bool SupportsDiskVerificationSettings { get; set; }
+
+        [Range(1, 50)]
+        [Display(Name = "Parallel migrations")]
+        public int MaxParallelMigrations { get; set; } = 10;
 
         [Range(5, 120)]
         [Display(Name = "GuestPrep preparation timeout (minutes)")]
@@ -61,7 +70,12 @@ namespace BareProx.Models
         public List<SelectListItem> ClusterOptions { get; set; } = new();
         public List<SelectListItem> HostOptions { get; set; } = new();
         public List<SelectListItem> StorageOptions { get; set; } = new();
+        // Multiple source datastores per cluster; each may use a different
+        // accessible Proxmox host, while concurrency/timeouts remain cluster-wide.
+        public List<MigrationDatastoreChoice> Datastores { get; set; } = new();
         public bool HasSavedConfigForCluster { get; set; }
+
+        public bool NativeQcow2RuntimeAvailable { get; set; } = true;
 
         // Optional vCenter credentials; password is never displayed.
         public string? VCenterServer { get; set; }
@@ -71,11 +85,23 @@ namespace BareProx.Models
         public bool VCenterAllowUntrustedCertificate { get; set; }
     }
 
+    public sealed class MigrationDatastoreChoice
+    {
+        public string StorageIdentifier { get; set; } = "";
+        public int ProxmoxHostId { get; set; }
+        public bool Enabled { get; set; }
+        public bool IsLocked { get; set; }
+    }
+
     public class MigratePageViewModel
     {
         public string? ClusterName { get; set; }
         public string? HostName { get; set; }
         public string? StorageName { get; set; }
+        public int DatastoreCount { get; set; }
+
+        // Maximum native VM preparation/conversion wave size.
+        public int? MaxParallelMigrations { get; set; }
     }
     public class MigrateViewModel
     {
@@ -138,6 +164,9 @@ namespace BareProx.Models
     {
         public string Name { get; set; } = "";
         public string VmxPath { get; set; } = "";
+        // Set on API responses (not persisted in raw datastore scan evidence).
+        public int? MigrationSelectionId { get; set; }
+        public string? MigrationDatastore { get; set; }
         public string? GuestOs { get; set; }           // friendly label for UI
         public string? GuestOsRaw { get; set; }        // raw VMX value
         // A failed or uncertain VMware snapshot check blocks automatic migration.
@@ -145,6 +174,8 @@ namespace BareProx.Models
         public bool HasVmwareSnapshots { get; set; }
         public string? SnapshotWarning { get; set; }
         public string PowerStatus { get; set; } = "Unknown";
+        // Advisory NFS datastore lock evidence, never an authoritative VM power state.
+        public string DatastoreLockStatus { get; set; } = "Unknown";
         public string VmwareToolsStatus { get; set; } = "Unknown";
 
         public int? CpuCores { get; set; }
@@ -225,7 +256,21 @@ namespace BareProx.Models
     public sealed class QueueItemDto
     {
         public bool Automated { get; set; }
+        // Explicit VM-wide output; null preserves existing client route behavior.
+        public int? OutputDiskMode { get; set; }
+        public bool UnmapSourceVmdks { get; set; }
+        // Null preserves the queued value for callers that omit tags.
+        public string? ProxmoxTags { get; set; }
+        public Guid? TemplateId { get; set; }
+        public int? TemplateVersion { get; set; }
+        // Optional native route choice; false is per-VM opt-out.
+        // Existing callers omit it and continue using global defaults.
+        public bool? NativeQcow2Override { get; set; }
         public string? GuestVerificationToken { get; set; }
+        // Optional for older clients. Until DB plans drive execution, supplied
+        // selections must be empty (manual) or match the provider's fixed bundle.
+        public List<string>? GuestPrepOperations { get; set; }
+        public int? ExpectedGuestPrepRevision { get; set; }
         public int? VmId { get; set; }
         public string? Name { get; set; }
         public string? CpuType { get; set; }
@@ -249,5 +294,9 @@ namespace BareProx.Models
         public string? NicsJson { get; set; }
         public object? Disks { get; set; }
         public object? Nics { get; set; }
+        // Original VMware addresses in NIC order for bulk source validation.
+        public string[]? SourceNicMacs { get; set; }
+        // Positions in Nics for which the server assigns a destination MAC.
+        public int[]? AutoNicMacIndexes { get; set; }
     }
 }

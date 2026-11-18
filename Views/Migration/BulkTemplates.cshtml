@@ -1,0 +1,242 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Controllers.MigrationController.BulkTemplatePage
+@using System.Text.Json
+@{
+    ViewData["Title"] = "Apply migration templates";
+    var datastoreChoices = ViewData["BulkDatastoreChoices"] as
+        IEnumerable<Microsoft.AspNetCore.Mvc.Rendering.SelectListItem> ??
+        Enumerable.Empty<Microsoft.AspNetCore.Mvc.Rendering.SelectListItem>();
+}
+
+<style>
+    #bulk-template-form p[role="status"]:empty { display: none; }
+    .bulk-power-dot {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border: 1px solid var(--app-line);
+        border-radius: 50%;
+        vertical-align: middle;
+        background-color: var(--app-muted);
+    }
+
+    .bulk-power-dot.is-on { background-color: var(--app-success); }
+    .bulk-power-dot.is-off { background-color: var(--app-danger); }
+
+    #bulk-source-vms .bulk-source-name-unavailable {
+        color: var(--app-muted);
+        text-decoration: line-through;
+        cursor: help;
+    }
+
+    #bulk-source-vms .bulk-selection-unavailable-icon:not([hidden]) {
+        display: inline-block;
+        position: relative;
+        width: 1em;
+        height: 1em;
+        margin-top: .25em;
+        vertical-align: top;
+        border: 1.5px solid currentColor;
+        border-radius: 50%;
+        color: var(--app-muted);
+        cursor: help;
+    }
+
+    #bulk-source-vms .bulk-selection-unavailable-icon::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 0;
+        right: 0;
+        border-top: 1.5px solid currentColor;
+        transform: translateY(-50%) rotate(-45deg);
+    }
+
+    #bulk-source-vms .form-check-input[hidden] {
+        display: none;
+    }
+
+    #bulk-selected-vms, .bulk-family-vms {
+        display: grid;
+        gap: 1.5rem;
+    }
+
+    #bulk-selected-vms .bulk-vm-card {
+        margin-bottom: 0 !important;
+        padding: 1.25rem !important;
+        border: 2px solid var(--app-control-border) !important;
+        border-radius: .8rem !important;
+        background: var(--app-side);
+        box-shadow: 0 .25rem .85rem color-mix(in srgb, var(--app-ink) 14%, transparent);
+    }
+
+    #bulk-selected-vms .bulk-vm-card-heading {
+        padding-bottom: .75rem;
+        border-bottom: 1px solid var(--app-control-border);
+    }
+
+    /* Orange means verification is running; success and failure keep their own colors. */
+    #bulk-selected-vms .bulk-credential-result.is-checking {
+        color: var(--app-warning);
+        font-weight: 600;
+    }
+
+    html[data-bareprox-theme="light"] #bulk-selected-vms .bulk-credential-result.is-checking {
+        color: var(--app-warning);
+    }
+
+    .bulk-credential-fields {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: .5rem;
+    }
+
+    .bulk-credential-fields .bulk-credential-field {
+        flex: 0 1 12.5rem;
+        min-width: 10rem;
+    }
+</style>
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+        <h1 class="mb-1">Apply migration templates</h1>
+        <p class="text-body-secondary mb-0">Select VMware VMs, let BareProx check credentials, and map each NIC before adding them to the migration queue.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a asp-action="Migrate" class="btn btn-outline-secondary">Back to migration</a>
+    </div>
+</div>
+
+@if (Model is null || Model.Targets.Count == 0)
+{
+    <div class="alert alert-info">Configure a migration datastore in Migration Settings before applying templates.</div>
+}
+else
+{
+    <form id="bulk-datastore-form" asp-action="BulkTemplates" method="get" class="mb-3 d-flex flex-wrap align-items-center gap-2">
+        <label class="form-label mb-0" for="bulk-datastore-select">Migration datastore</label>
+        <select id="bulk-datastore-select" name="selectionId" asp-items="datastoreChoices" class="form-select form-select-sm w-auto"></select>
+        <button id="bulk-datastore-refresh" type="submit" class="btn btn-sm btn-outline-secondary"
+                title="Refresh datastore inventory" aria-label="Refresh datastore inventory">
+            <span aria-hidden="true" class="fs-5 lh-1">↻</span>
+        </button>
+    </form>
+    <form id="bulk-template-form"
+          data-inventory-url="@Url.Action("ScanInventory", "Migration")"
+          data-queued-sources-url="@Url.Action("BulkTemplateQueuedSources", "Migration")"
+          data-capabilities-url="@Url.Action("Capabilities", "Migration")"
+          data-vm-tags-url="@Url.Action("VmTags", "Migration")"
+          data-add-url="@Url.Action("BulkTemplateQueueBatch", "Migration")"
+          data-template-choices-url="@Url.Action("Choices", "MigrationTemplates")"
+          data-templates-url="@Url.Content("~/Migration/Templates/")"
+          data-windows-verify-url="@Url.Action("Verify", "MigrationGuest")"
+          data-linux-verify-url="@Url.Action("VerifyLinux", "MigrationGuest")"
+          data-source-networks-url="@Url.Action("SourceNetworks", "MigrationGuest")">
+        @Html.AntiForgeryToken()
+        <fieldset id="bulk-template-controls">
+            <section class="card mb-3" aria-labelledby="bulk-source-title">
+                <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <h3 class="h5 mb-0" id="bulk-source-title">Source VMs</h3>
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="small text-body-secondary" id="bulk-source-selection" role="status"></span>
+                        <label for="bulk-guest-os" class="visually-hidden">Filter by guest OS</label>
+                        <select id="bulk-guest-os" class="form-select form-select-sm w-auto">
+                            <option value="">All guest operating systems</option>
+                            <option value="family:Linux">All Linux</option>
+                            <option value="family:Windows">All Windows</option>
+                        </select>
+                        <label for="bulk-search" class="visually-hidden">Find a VM</label>
+                        <input id="bulk-search" class="form-control form-control-sm w-auto" type="search" placeholder="Find a VM">
+                    </div>
+                </div>
+                <p class="small text-body-secondary mx-3 mt-2 mb-0" id="bulk-inventory-status" role="status">Loading migration inventory…</p>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle mb-0">
+                        <thead><tr>
+                            <th scope="col"><input class="form-check-input" id="bulk-select-visible" type="checkbox" aria-label="Select visible eligible VMs"></th>
+                            <th scope="col">VM</th>
+                            <th scope="col">Datastore / destination</th>
+                            <th scope="col" id="bulk-guest-os-heading" aria-sort="none">
+                                <button id="bulk-sort-guest-os" type="button" aria-label="Sort by guest OS ascending"
+                                        class="btn btn-link p-0 fw-semibold text-decoration-none link-body-emphasis">
+                                    Guest OS <span id="bulk-guest-os-sort-direction" aria-hidden="true">↕</span>
+                                </button>
+                            </th>
+                            <th scope="col">Power</th><th scope="col" class="text-end">NICs</th><th scope="col">Status</th>
+                        </tr></thead>
+                        <tbody id="bulk-source-vms"></tbody>
+                        <tbody id="bulk-source-empty" hidden>
+                            <tr><td colspan="7" class="text-center text-body-secondary py-3">No VMs match the current filters.</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+            <section class="card mb-3" aria-labelledby="bulk-options-title">
+                <div class="card-header"><h3 class="h5 mb-0" id="bulk-options-title">Templates and network mappings</h3></div>
+                <div class="card-body">
+                    <p id="bulk-capability-status" class="small text-body-secondary mb-2" role="status">Loading destination capabilities…</p>
+                    <div id="bulk-selected-vms">
+                        <p id="bulk-selected-empty" class="text-body-secondary mb-0">Select VMs to see their network adapters.</p>
+                        <section id="bulk-windows-choice" aria-labelledby="bulk-windows-heading" hidden>
+                            <h4 class="h6" id="bulk-windows-heading">Windows VMs</h4>
+                            <div class="mb-3 col-md-6">
+                                <label class="form-label" for="bulk-windows-template">Windows template</label>
+                                <select class="form-select field-md" id="bulk-windows-template"
+                                        aria-describedby="bulk-windows-template-status" disabled>
+                                    <option value="">Loading templates…</option>
+                                </select>
+                                <p id="bulk-windows-template-status" class="form-text mb-0" role="status"></p>
+                            </div>
+                            <div id="bulk-windows-vms" class="bulk-family-vms"></div>
+                        </section>
+                        <section id="bulk-linux-choice" aria-labelledby="bulk-linux-heading" hidden>
+                            <h4 class="h6" id="bulk-linux-heading">Linux VMs</h4>
+                            <div class="mb-3 col-md-6">
+                                <label class="form-label" for="bulk-linux-template">Linux template</label>
+                                <select class="form-select field-md" id="bulk-linux-template"
+                                        aria-describedby="bulk-linux-template-status" disabled>
+                                    <option value="">Loading templates…</option>
+                                </select>
+                                <p id="bulk-linux-template-status" class="form-text mb-0" role="status"></p>
+                            </div>
+                            <div id="bulk-linux-vms" class="bulk-family-vms"></div>
+                        </section>
+                    </div>
+                </div>
+            </section>
+        </fieldset>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <button type="button" id="bulk-add" class="btn btn-primary" disabled>Add ready VMs to queue</button>
+            <span id="bulk-queue-status" class="small text-body-secondary" role="status">Checking migration queue availability…</span>
+            <span id="bulk-template-status" class="small text-body-secondary" role="status"></span>
+        </div>
+    </form>
+    <script type="application/json" id="bulk-automation-availability">@Html.Raw(JsonSerializer.Serialize(new { vcenterConfigured = ViewData["VCenterConfigured"] is true }))</script>
+    <script type="application/json" id="bulk-template-target">@Html.Raw(JsonSerializer.Serialize(Model.Targets, new JsonSerializerOptions(JsonSerializerDefaults.Web)))</script>
+}
+
+@section Scripts {
+    <script src="~/js/migration-source.js" asp-append-version="true"></script>
+    <script src="~/js/migration-bulk-templates.js" asp-append-version="true"></script>
+}

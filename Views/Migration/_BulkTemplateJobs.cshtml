@@ -1,0 +1,91 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Services.Migration.BulkTemplateQueueJobs.Page
+@{
+    var selected = Model.Selected;
+    var active = Model.Jobs.Count > 0;
+}
+
+<div data-jobs-active="@(active ? "true" : "false")">
+    @if (active)
+    {
+        <div class="row g-3">
+            <section class="col-lg-4" aria-labelledby="bulk-job-list-title">
+                <div class="card">
+                    <div class="card-header"><h3 id="bulk-job-list-title" class="h5 mb-0">Active jobs</h3></div>
+                    <div class="list-group list-group-flush overflow-auto" style="max-height: 26rem;">
+                        @foreach (var job in Model.Jobs)
+                        {
+                            var current = job.Id == selected?.Id;
+                            var submitted = job.SubmittedUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+                            var state = job.Results.All(item => item.State == "Waiting") ? "Waiting" : "Adding";
+                            <a asp-action="BulkTemplateJobs" asp-route-id="@job.Id"
+                               class="list-group-item list-group-item-action@(current ? " active" : "")"
+                               aria-current="@(current ? "page" : null)">
+                                <span class="d-block fw-semibold">@job.Results.Count @(job.Results.Count == 1 ? "VM" : "VMs") · @state</span>
+                                <time class="small" datetime="@job.SubmittedUtc.ToString("O")">@submitted</time>
+                            </a>
+                        }
+                    </div>
+                </div>
+            </section>
+            @if (selected is not null)
+            {
+                var processed = selected.Results.Count(item => !item.Pending);
+                var queued = selected.Results.Count(item => item.State == "In queue");
+                <section class="col-lg-8" aria-labelledby="bulk-job-detail-title">
+                    <div class="card">
+                        <div class="card-header">
+                            <h3 id="bulk-job-detail-title" class="h5 mb-1">VM results</h3>
+                            <span class="small" role="status">@processed / @selected.Results.Count processed · @queued added</span>
+                        </div>
+                        <div class="table-responsive">
+                            <table class="table table-sm align-middle mb-0">
+                                <thead>
+                                    <tr><th scope="col">Source VM</th><th scope="col">Status</th><th scope="col">VMID</th><th scope="col">Queue ID</th><th scope="col">Details</th></tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var item in selected.Results)
+                                    {
+                                        var tone = item.State == "In queue" ? "text-success" :
+                                            item.Pending ? "text-body-secondary" : "text-danger";
+                                        <tr>
+                                            <th scope="row" class="text-break">@item.Name</th>
+                                            <td class="@tone fw-semibold">@item.State</td>
+                                            <td>@(item.VmId?.ToString() ?? "—")</td>
+                                            <td>@(item.QueueId?.ToString() ?? "—")</td>
+                                            <td class="small text-break">@(item.Message ?? "—")</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="alert alert-info">No jobs are waiting or adding VMs. Open the migration queue to see VMs already added.</div>
+    }
+</div>

@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -282,7 +282,7 @@ namespace BareProx.Services
                 try
                 {
                     var decrypted = _encryption.Decrypt(Options.PfxPasswordEnc);
-                    var cert = new X509Certificate2(pfxPath, decrypted, flags);
+                    var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, decrypted, flags);
                     _logger.LogDebug("Loaded PFX with encrypted password.");
                     return cert;
                 }
@@ -297,7 +297,7 @@ namespace BareProx.Services
             {
                 try
                 {
-                    var cert = new X509Certificate2(pfxPath, Options.PfxPassword, flags);
+                    var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, Options.PfxPassword, flags);
                     _logger.LogDebug("Loaded PFX with plaintext password (legacy).");
                     return cert;
                 }
@@ -310,7 +310,7 @@ namespace BareProx.Services
             // 3) Empty password (unprotected PFX)
             try
             {
-                var cert = new X509Certificate2(pfxPath, (string?)null, flags);
+                var cert = X509CertificateLoader.LoadPkcs12FromFile(pfxPath, (string?)null, flags);
                 _logger.LogDebug("Loaded PFX with empty password (unprotected).");
                 return cert;
             }
@@ -379,7 +379,7 @@ namespace BareProx.Services
                             | X509KeyStorageFlags.Exportable;
 
             var bytes = temp.Export(X509ContentType.Pfx, writePassword);
-            var certWithKey = new X509Certificate2(bytes, writePassword, exportFlags);
+            var certWithKey = X509CertificateLoader.LoadPkcs12(bytes, writePassword, exportFlags);
 
             try
             {

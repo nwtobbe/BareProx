@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 namespace BareProx.Models
 {
@@ -36,6 +35,11 @@ namespace BareProx.Models
         public string Health { get; set; }
         public string LagTime { get; set; }
         public string RelationUuid { get; set; }
+        public string? SourceSvm { get; set; }
+        public string? DestinationSvm { get; set; }
+        public string? RelationshipState { get; set; }
+        public string? LastTransferState { get; set; }
+        public DateTime? ObservedAtUtc { get; set; }
         public int SourceControllerId { get; set; }  // add this so you can match Primary
         public int DestinationControllerId { get; set; } // for Secondary
         // For secondary policy

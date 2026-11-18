@@ -1,0 +1,65 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+The migration database must remain fail-closed until startup is repaired.
+*@
+@model string
+@using Microsoft.AspNetCore.Identity
+@inject UserManager<IdentityUser> ThemeUserManager
+@{
+    Layout = null;
+    ViewData["Title"] = "Migration unavailable";
+    var home = Url.Action("Index", "Home") ?? "/";
+}
+<!DOCTYPE html>
+<html lang="en" data-bareprox-theme="dark" data-bareprox-preference="system" data-bareprox-rendered-at="@DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()" data-bareprox-user-id="@ThemeUserManager.GetUserId(User)" data-bareprox-use-browser-preference="true">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Migration unavailable - BareProx</title>
+    <link rel="stylesheet" href="~/css/bareprox-themes.css" asp-append-version="true" />
+    <script src="~/js/bareprox-theme.js" asp-append-version="true"></script>
+    <style>
+        body { margin: 0; font-family: system-ui, sans-serif; background: var(--app-bg); color: var(--app-ink); }
+        main { max-width: 690px; margin: 10vh auto; padding: 28px; }
+        article { background: var(--app-panel); border: 1px solid var(--app-line); border-radius: 12px; padding: 30px; }
+        h1 { margin-top: 0; font-size: var(--fs-xl); }
+        p { line-height: 1.55; }
+        .phase { padding: 12px 14px; background: var(--app-control); border-radius: 6px; overflow-wrap: anywhere; }
+        a { color: var(--app-accent); }
+    </style>
+</head>
+<body>
+    <main>
+        <article role="alert">
+            <h1>Migration is unavailable</h1>
+            <p>BareProx could not complete migration database initialization.
+               Migration and its queue are blocked to protect ownership and recovery history.
+               Backup and restore use separate database services.</p>
+            <p><strong>Startup phase:</strong></p>
+            <p class="phase">@Model</p>
+            <p>Check the <strong>first</strong> database migration error from application startup
+               in <code>/config/Logs</code>. Later errors from the migration page or stop watcher
+               are only symptoms. Do not delete database files or cutover witness files.</p>
+            <p><a href="@home">Return to BareProx dashboard</a></p>
+        </article>
+    </main>
+</body>
+</html>

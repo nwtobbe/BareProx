@@ -19,3 +19,7 @@ obj/
 # Other
 *.md
 docker-compose*.yml
+
+# Never publish locally acquired Red Hat RPMs or bundle archives.
+wwwroot/downloads/linux/rhel/
+**/bareprox-rhel-*-amd64.zip

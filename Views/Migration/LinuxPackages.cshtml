@@ -1,0 +1,331 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model IReadOnlyList<BareProx.Controllers.MigrationController.RhelBundleStatus>
+@inject BareProx.Services.IAppTimeZoneService AppTime
+@{
+    ViewData["Title"] = "Linux offline packages";
+    ViewBag.FullWidth = false;
+    var clusterId = ViewData["MigrationSettingsClusterId"] as int?;
+}
+
+<h1 class="mb-3">Linux offline packages</h1>
+<div class="settings-shell">
+    @await Html.PartialAsync("_MigrationSettingsMenu", "linuxpackages")
+    <main class="form-content-width ms-0 me-auto">
+        @if (TempData["RhelBundleError"] is string error)
+        {
+            <div class="alert alert-danger" role="alert">@error</div>
+        }
+        @if (TempData["RhelBundleSuccess"] is string success)
+        {
+            <div class="alert alert-success" role="status">@success</div>
+        }
+        <section class="card mb-3">
+            <div class="card-body">
+                <h2 class="h5">Red Hat Enterprise Linux</h2>
+                <p class="text-muted">Provide your own x86-64 QEMU Guest Agent packages for each release. Bundles are private to this BareProx instance and persist across application updates. Automatic RHEL migration requires verified RHEL 8, 9 or 10 x86-64 and normal migration safety checks. Upload the matching bundle for offline fallback; online installation and an existing QEMU Guest Agent also work.</p>
+                <div class="table-responsive">
+                    <table class="table align-middle">
+                        <thead><tr><th>Release</th><th>Bundle</th><th>Size</th><th title="@AppTime.AppTimeZone.Id">Uploaded</th><th><span class="visually-hidden">Remove</span></th></tr></thead>
+                        <tbody>
+                            @foreach (var row in Model)
+                            {
+                                <tr>
+                                    <td>RHEL @row.Release</td>
+                                    <td>@(row.Uploaded ? "Uploaded" : "Not uploaded")</td>
+                                    <td>@(row.Uploaded ? $"{row.Bytes / (1024m * 1024m):0.0} MiB" : "—")</td>
+                                    <td>@(row.UpdatedUtc.HasValue ? AppTime.ConvertUtcToApp(DateTime.SpecifyKind(row.UpdatedUtc.Value, DateTimeKind.Utc)).ToString("yyyy-MM-dd HH:mm") : "—")</td>
+                                    <td>
+                                        @if (row.Uploaded && row.UpdatedUtc.HasValue)
+                                        {
+                                            <form asp-action="RemoveRhelBundle" asp-route-clusterId="@clusterId" method="post" class="d-inline rhel-remove-form">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="release" value="@row.Release" />
+                                                <input type="hidden" name="expectedTicks" value="@row.UpdatedUtc.Value.Ticks" />
+                                                <input type="hidden" name="expectedBytes" value="@row.Bytes" />
+                                                <button type="submit" class="btn btn-sm btn-outline-danger" title="Remove RHEL @row.Release bundle" aria-label="Remove RHEL @row.Release bundle">×</button>
+                                            </form>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <h3 class="h6 mt-3">Download from VMware VM</h3>
+                <p class="text-muted small">Use the configured vCenter connection and a running entitled RHEL VM. No SSH, QGA installation, subscription changes or reboot.</p>
+                <div class="alert alert-info small" role="note">
+                    <strong>Note:</strong> BareProx automatically installs <code>dnf-plugins-core</code> and <code>zip</code> if needed when downloading packages. Required dependencies may also be installed or updated. These utilities remain installed on the source VM. If an RPM reports a missing signing key, BareProx imports the locally supplied Red Hat release keys into the source VM’s RPM trust store and retries signature verification. Imported keys remain trusted on that VM. Verify connection does not install anything or import keys.
+                </div>
+                <form id="rhelAcquireForm" method="post" autocomplete="off">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-3">
+                        <label for="rhelSourceVm" class="form-label">Source virtual machine</label>
+                        <div class="d-flex gap-2 flex-wrap">
+                            <select id="rhelSourceVm" name="vmId" class="form-select field-lg" required disabled><option value="">Loading RHEL VMs…</option></select>
+                            <button id="rhelLoadSources" class="btn btn-outline-primary" type="button" title="Refresh VM list" aria-label="Refresh VM list"><span aria-hidden="true">↻</span></button>
+                        </div>
+                        <div class="form-check mt-2">
+                            <input class="form-check-input" type="checkbox" id="rhelShowAllSources">
+                            <label class="form-check-label small" for="rhelShowAllSources">Show all running VMs</label>
+                        </div>
+                        <div class="form-text">By default, only powered-on VMs identified as Red Hat Enterprise Linux are listed, using the same OS classification as the migration table. Verify connection checks the actual supported release (RHEL 8, 9 or 10). Use the checkbox if your VM is not listed.</div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="rhelGuestUser" class="form-label">Guest username</label>
+                            <input id="rhelGuestUser" name="username" class="form-control" autocomplete="off" required maxlength="64" />
+                        </div>
+                        <div class="col-md-6">
+                            <label for="rhelGuestPassword" class="form-label">Guest password</label>
+                            <input id="rhelGuestPassword" name="password" type="password" class="form-control" autocomplete="new-password" required maxlength="1024" />
+                        </div>
+                    </div>
+                    <details class="mb-3">
+                        <summary>Custom repository IDs (optional)</summary>
+                        <p class="form-text">Leave empty for the standard Red Hat BaseOS and AppStream repositories. Use exact entitled Satellite/EUS IDs if needed.</p>
+                        <label for="rhelBaseOs" class="form-label">BaseOS</label>
+                        <input id="rhelBaseOs" name="baseOs" class="form-control mb-2" maxlength="128" />
+                        <label for="rhelAppStream" class="form-label">AppStream</label>
+                        <input id="rhelAppStream" name="appStream" class="form-control" maxlength="128" />
+                    </details>
+                    <div class="form-check mb-3">
+                        <input id="rhelAcquireReviewed" name="reviewed" value="true" type="checkbox" class="form-check-input" />
+                        <label for="rhelAcquireReviewed" class="form-check-label">I authorize installation of required download utilities and import of the locally supplied Red Hat release keys if needed, repository access and replacement of this VM's matching release bundle. I trust its configured repositories and RPM signing keys.</label>
+                    </div>
+                    <div class="d-flex gap-2 flex-wrap align-items-center mb-3">
+                        <button id="rhelVerify" type="button" class="btn btn-outline-primary" disabled>Verify connection</button>
+                        <button id="rhelAcquire" type="submit" class="btn btn-primary" disabled>Download packages</button>
+                        <span id="rhelAcquireStatus" role="status" aria-live="polite" class="small"></span>
+                    </div>
+                    <div id="rhelProgress" class="mb-3" hidden>
+                        <div id="rhelProgressLabel" class="small mb-1" role="status" aria-live="polite"></div>
+                        <progress id="rhelProgressBar" class="w-100" aria-label="Bundle acquisition progress"></progress>
+                    </div>
+                    <p class="form-text"> The detected RHEL major release determines the bundle. Failed or interrupted downloads may leave a private acquisition.log on the VM. Review it as root before retrying.</p>
+                </form>
+                <hr />
+                <h3 class="h6">Upload an existing ZIP</h3>
+                <form id="rhelUploadForm" asp-action="UploadRhelBundle" asp-route-clusterId="@clusterId" method="post" enctype="multipart/form-data">
+                    @Html.AntiForgeryToken()
+                    <div class="mb-3">
+                        <label for="release" class="form-label">RHEL release</label>
+                        <select class="form-select field-sm" id="release" name="release" required>
+                            <option value="">Choose release</option>
+                            <option value="8">RHEL 8</option><option value="9">RHEL 9</option><option value="10">RHEL 10</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label for="bundle" class="form-label">Offline bundle (.zip)</label>
+                        <input id="bundle" name="bundle" type="file" class="form-control field-lg" accept=".zip" required />
+                        <div class="form-text">Maximum 512 MiB compressed and expanded. A successful upload replaces the previous bundle for that release.</div>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input id="reviewed" name="reviewed" value="true" type="checkbox" class="form-check-input" required />
+                        <label for="reviewed" class="form-check-label">I obtained these packages from authorized Red Hat repositories, reviewed their signatures and am authorized to use them.</label>
+                    </div>
+                    <button class="btn btn-primary" type="submit">Upload bundle</button>
+                    <p id="rhelUploadStatus" class="small mt-2" role="status"></p>
+                </form>
+            </div>
+        </section>
+        <section class="card">
+            <div class="card-body">
+                <h2 class="h5">How to create a bundle</h2>
+                <p>Use a registered x86-64 RHEL machine of the matching major release, with access to its BaseOS and AppStream repositories. Repeat for each release. No QEMU Guest Agent installation is needed on the download machine.</p>
+                <p><a asp-action="DownloadRhelBundleScript">Download the RHEL bundle script</a></p>
+                <p>Copy the script to the RHEL machine and run:</p>
+                <pre class="border rounded p-3"><code>bash download-rhel-bundle.sh</code></pre>
+                <p>The script installs dnf-plugins-core and zip if needed, then downloads QEMU Guest Agent and required dependencies, checks RPM signatures using the machine's trusted keys and produces <code>bareprox-rhel-8-amd64.zip</code>, <code>bareprox-rhel-9-amd64.zip</code> or <code>bareprox-rhel-10-amd64.zip</code>. Copy the ZIP back to your workstation and upload it above.</p>
+                <p class="small text-muted">If RPM signature verification reports NOKEY, the script automatically imports the trusted, locally supplied <code>/etc/pki/rpm-gpg/RPM-GPG-KEY-redhat-release</code> file once and retries verification. The keys remain in the machine’s RPM trust store. If import or verification fails, no new bundle is published. No signing keys are downloaded.</p>
+                <p class="mb-0 text-muted">Use repository IDs for your entitled environment (including Satellite or EUS where applicable). The upload checks the archive and SHA-256 inventory; it does not establish Red Hat provenance or verify RPM signatures itself. Keep subscription-sourced packages out of public Git repositories and container images.</p>
+            </div>
+        </section>
+    </main>
+</div>
+
+
+<script>
+(() => {
+    const form = document.getElementById('rhelAcquireForm');
+    const vm = document.getElementById('rhelSourceVm');
+    const load = document.getElementById('rhelLoadSources');
+    const showAll = document.getElementById('rhelShowAllSources');
+    const verify = document.getElementById('rhelVerify');
+    const acquire = document.getElementById('rhelAcquire');
+    const status = document.getElementById('rhelAcquireStatus');
+    const reviewed = document.getElementById('rhelAcquireReviewed');
+    const password = document.getElementById('rhelGuestPassword');
+    const progressBox = document.getElementById("rhelProgress");
+    const progressLabel = document.getElementById("rhelProgressLabel");
+    const progressBar = document.getElementById("rhelProgressBar");
+    let ticket = null, busy = false;
+    function message(text, ok) {
+        status.className = 'small ' + (ok === true ? 'text-success' : ok === false ? 'text-danger' : 'text-muted');
+        status.textContent = text;
+    }
+    function controls() {
+        load.disabled = busy;
+        for (const button of document.querySelectorAll('.rhel-remove-form button')) button.disabled = busy;
+        vm.disabled = busy || vm.options.length < 2;
+        verify.disabled = busy || !vm.value;
+        acquire.disabled = busy || !ticket || !reviewed.checked;
+        for (const input of form.querySelectorAll('input:not([type=hidden])')) input.disabled = busy;
+    }
+    function invalidate() { ticket = null; controls(); }
+    for (const field of [vm, document.getElementById('rhelGuestUser'), password,
+        document.getElementById('rhelBaseOs'), document.getElementById('rhelAppStream')]) {
+        field.addEventListener('input', invalidate);
+        field.addEventListener('change', invalidate);
+    }
+    reviewed.addEventListener('change', controls);
+    async function json(url, options) {
+        const response = await fetch(url, { ...options, credentials: 'same-origin', cache: 'no-store' });
+        if (response.redirected || !response.headers.get('content-type')?.includes('application/json'))
+            throw new Error('Request failed or the session expired.');
+        const data = await response.json();
+        if (!response.ok || data.ok !== true) throw new Error(data.message || 'Request failed.');
+        return data;
+    }
+    async function loadSources() {
+        if (busy) return;
+        const previous = vm.value;
+        ticket = null; busy = true; controls();
+        message(showAll.checked ? 'Loading running VMware VMs…' : 'Loading running RHEL VMs…');
+        vm.replaceChildren(new Option('Select a VM', ''));
+        try {
+            const url = '@Url.Action("RhelDownloadSources", "Migration")' + '?showAll=' + showAll.checked;
+            const data = await json(url, { method: 'GET' });
+            const nameCounts = new Map();
+            for (const source of data.sources) {
+                const key = String(source.name ?? '').toLowerCase();
+                nameCounts.set(key, (nameCounts.get(key) || 0) + 1);
+            }
+            for (const source of data.sources) {
+                const key = String(source.name ?? '').toLowerCase();
+                const label = nameCounts.get(key) > 1 ? source.name + ' (' + source.id + ')' : source.name;
+                vm.add(new Option(label, source.id));
+            }
+            if (data.sources.some(source => source.id === previous)) vm.value = previous;
+            const resultMessage = data.sources.length ? 'Select a VM and verify its guest credentials.' :
+                showAll.checked ? 'No powered-on VMs available.' :
+                'No powered-on VMs identified as Red Hat Enterprise Linux. Select Show all running VMs if needed.';
+            message(resultMessage + (data.skipped > 0
+                ? ' ' + data.skipped + ' VMs could not be checked. Use Show all running VMs if your VM is missing.' : ''));
+        } catch (error) { message(error.message, false); }
+        finally { busy = false; controls(); }
+    }
+    load.addEventListener('click', loadSources);
+    showAll.addEventListener('change', loadSources);
+    verify.addEventListener('click', async () => {
+        if (!form.reportValidity()) return;
+        const fields = new FormData(form); ticket = null; busy = true; controls();
+        message('Verifying VMware Tools, guest OS and sudo access…');
+        try {
+            const data = await json('@Url.Action("VerifyRhelDownloadSource", "Migration")', { method: 'POST', body: fields });
+            ticket = data.ticket; message(data.message, true);
+        } catch (error) { message(error.message, false); }
+        finally { busy = false; controls(); }
+    });
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (busy || !ticket || !reviewed.checked || !form.reportValidity()) return;
+        const activeTicket = ticket;
+        const fields = new FormData(form); fields.append('ticket', activeTicket);
+        ticket = null; busy = true; controls();
+        window.BareProxDirtyGuard?.setBusy('rhel-acquisition', true);
+        message('Downloading packages. Keep this page open…');
+        progressBox.hidden = false;
+        progressLabel.textContent = 'Preparing acquisition…';
+        progressBar.removeAttribute('value');
+        let polling = true, timer;
+        async function poll() {
+            try {
+                const data = await json('@Url.Action("RhelAcquisitionProgress", "Migration")' +
+                    '?ticket=' + encodeURIComponent(activeTicket), { method: 'GET' });
+                if (!polling || !data.available) return;
+                let label = data.stage;
+                if (data.done != null && data.total > 0) {
+                    const bytes = data.stage === 'Transferring ZIP';
+                    label += bytes ? ' · ' + (data.done / 1048576).toFixed(1) + ' / ' +
+                        (data.total / 1048576).toFixed(1) + ' MiB' : ' · ' + data.done + '/' + data.total;
+                    progressBar.max = data.total;
+                    progressBar.value = Math.min(data.done, data.total);
+                } else {
+                    if (data.done != null && data.stage === 'Transferring ZIP')
+                        label += ' · ' + (data.done / 1048576).toFixed(1) + ' MiB';
+                    progressBar.removeAttribute('value');
+                }
+                progressLabel.textContent = label;
+            } catch { /* Progress is observational; never restart the acquisition. */ }
+            finally { if (polling) timer = setTimeout(poll, 1000); }
+        }
+        void poll();
+        try {
+            const data = await json('@Url.Action("AcquireRhelBundle", "Migration")', { method: 'POST', body: fields });
+            message(data.message, true);
+            window.BareProxDirtyGuard?.setBusy('rhel-acquisition', false);
+            window.location.reload();
+        } catch (error) { message(error.message, false); }
+        finally { polling = false; clearTimeout(timer); progressBox.hidden = true; password.value = ''; busy = false; window.BareProxDirtyGuard?.setBusy('rhel-acquisition', false); controls(); }
+    });
+    const uploadForm = document.getElementById('rhelUploadForm');
+    const uploadButton = uploadForm?.querySelector('button[type="submit"]');
+    const uploadStatus = document.getElementById('rhelUploadStatus');
+    uploadForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (busy || !uploadForm.reportValidity()) return;
+        const body = new FormData(uploadForm);
+        busy = true;
+        controls();
+        uploadButton.disabled = true;
+        uploadStatus.textContent = 'Uploading bundle. Keep this page open…';
+        window.BareProxDirtyGuard?.setBusy('rhel-upload', true);
+        try {
+            // The action uses TempData and redirects on both success and
+            // validation failure. Do not fetch the redirected page and consume it.
+            const response = await fetch(uploadForm.action, {
+                method: 'POST', credentials: 'same-origin', redirect: 'manual', body
+            });
+            if (response.type !== 'opaqueredirect' && !(response.status >= 300 && response.status < 400))
+                throw new Error('Upload did not complete (HTTP ' + response.status + ').');
+            window.BareProxDirtyGuard?.setBusy('rhel-upload', false);
+            window.location.reload();
+        } catch (error) {
+            uploadStatus.textContent = error.message || 'Bundle upload failed.';
+        } finally {
+            busy = false;
+            controls();
+            uploadButton.disabled = false;
+            window.BareProxDirtyGuard?.setBusy('rhel-upload', false);
+        }
+    });
+    for (const removeForm of document.querySelectorAll('.rhel-remove-form')) {
+        removeForm.addEventListener('submit', event => {
+            if (busy || !window.confirm('Remove this RHEL offline bundle?')) event.preventDefault();
+        });
+    }
+    controls();
+    void loadSources();
+})();
+</script>

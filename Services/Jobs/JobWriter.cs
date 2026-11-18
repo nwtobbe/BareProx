@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using BareProx.Data;
 using BareProx.Models;
@@ -220,7 +219,8 @@ namespace BareProx.Services.Jobs
         {
             using var db = await _dbf.CreateDbContextAsync(ct);
             var row = await GetVmRowAsync(db, jobVmResultId, ct);
-            if (row == null) return;
+            // A late warning must never overwrite a real failure or a skipped VM.
+            if (row == null || row.Status is VmStatus.Failed or VmStatus.Skipped) return;
 
             row.Status = VmStatus.Warning;
             if (!string.IsNullOrWhiteSpace(note))

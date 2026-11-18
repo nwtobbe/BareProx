@@ -1,23 +1,64 @@
-﻿@model List<RestoreVmGroupViewModel>
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model List<RestoreVmGroupViewModel>
 
 
 @{
     ViewData["Title"] = "Restore VMs";
+    var datastores = ViewData["Datastores"] as IEnumerable<string> ?? Enumerable.Empty<string>();
+    var selectedDatastore = ViewData["SelectedDatastore"] as string ?? string.Empty;
 }
 
-<h2>Restore Backups</h2>
+<h1>Restore Backups</h1>
+
+<form asp-action="Index" method="get" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <label for="restoreDatastore" class="form-label mb-0">Datastore</label>
+    <select id="restoreDatastore" name="datastore" class="form-select w-auto" onchange="this.form.submit()">
+        <option value="">All datastores</option>
+        @foreach (var datastore in datastores)
+        {
+            <option value="@datastore" selected="@string.Equals(datastore, selectedDatastore, StringComparison.OrdinalIgnoreCase)">@datastore</option>
+        }
+        @if (!string.IsNullOrEmpty(selectedDatastore) &&
+            !datastores.Contains(selectedDatastore, StringComparer.OrdinalIgnoreCase))
+        {
+            <option value="@selectedDatastore" selected>@selectedDatastore</option>
+        }
+    </select>
+    <noscript><button type="submit" class="btn btn-outline-primary">Apply</button></noscript>
+</form>
 
 <link rel="stylesheet" href="~/lib/datatables/media/css/jquery.dataTables.min.css" />
 
 <table id="restoreTable" class="table table-bordered table-striped">
     <thead>
         <tr>
-            <th>VM Name (ID)</th>
-            <th>Snapshot</th>
-            <th>Volume</th>
-            <th>Storage</th>
-            <th>Cluster</th>
-            <th>Last Backup</th>
+            <th scope="col">VM Name (ID)</th>
+            <th scope="col">Snapshot</th>
+            <th scope="col">Volume</th>
+            <th scope="col">Datastore</th>
+            <th scope="col">Cluster</th>
+            <th scope="col">Last Backup</th>
         </tr>
     </thead>
     <tbody>
@@ -59,7 +100,7 @@
 
                     <div class="mb-3">
                         <label for="modalControllerSelect" class="form-label">Source Controller:</label>
-                        <select id="modalControllerSelect" class="form-select" name="controllerId" required>
+                        <select id="modalControllerSelect" class="form-select field-sm" name="controllerId" required>
                             <option value="" disabled selected>Choose source...</option>
                             <option data-target="Primary">Primary</option>
                             <option data-target="Secondary">Secondary</option>
@@ -68,7 +109,7 @@
 
                     <div class="mb-3">
                         <label for="modalSnapshotSelect" class="form-label">Snapshots (by date):</label>
-                        <select id="modalSnapshotSelect" class="form-select" name="backupId" required disabled>
+                        <select id="modalSnapshotSelect" class="form-select field-md" name="backupId" required disabled>
                             <!-- options injected after controller pick -->
                         </select>
                     </div>
@@ -93,10 +134,11 @@
             var table = $('#restoreTable').DataTable({
                 order: [[0, 'asc'], [5, 'desc']],
                 rowGroup: { dataSrc: 0 },
-                pageLength: 25
+                pageLength: 25,
+                language: { emptyTable: 'No backups found for the selected datastore.' }
             });
 
-            $('#restoreTable tbody').on('click', 'tr', function () {
+            $('#restoreTable tbody').on('click', 'tr[data-restore-points]', function () {
                 var $row      = $(this);
                 var vmId      = $row.data('vm-id');
                 var vmName    = $row.data('vm-name');

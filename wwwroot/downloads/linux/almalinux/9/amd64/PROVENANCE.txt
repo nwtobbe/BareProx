@@ -1,0 +1,7 @@
+Distro: almalinux 9
+Vendor signing key fingerprint: BF18AC2876178908D6E71267D36CB86CB86B3716
+Signing key source: https://repo.almalinux.org/almalinux/RPM-GPG-KEY-AlmaLinux-9
+Official repository URLs:
+https://repo.almalinux.org/almalinux/9/BaseOS/x86_64/os/
+https://repo.almalinux.org/almalinux/9/AppStream/x86_64/os/
+WSL download only; review target dependencies and redistribution license.

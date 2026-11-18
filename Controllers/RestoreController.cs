@@ -1,4 +1,4 @@
-﻿/*
+/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
  * Copyright (C) 2025-2026 Tobias Modig
@@ -19,17 +19,20 @@
  */
 
 using BareProx.Data;
+using Microsoft.AspNetCore.Authorization;
 using BareProx.Models;
 using BareProx.Services;
 using BareProx.Services.Backup;
-using BareProx.Services.Proxmox;
 using BareProx.Services.Restore;
+using BareProx.Services.Proxmox.Ops;
+using BareProx.Services.Security;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 
 namespace BareProx.Controllers
 {
+    [Authorize]
     public class RestoreController : Controller
     {
         // Switched to factories for scoped usage
@@ -37,7 +40,6 @@ namespace BareProx.Controllers
         private readonly IDbContextFactory<QueryDbContext> _qdbf; // Query DB for NetappSnapshots
 
         private readonly IBackupService _backupService;
-        private readonly ProxmoxService _proxmoxService;
         private readonly IRestoreService _restoreService;
         private readonly IAppTimeZoneService _tz;
 
@@ -45,22 +47,23 @@ namespace BareProx.Controllers
             IDbContextFactory<ApplicationDbContext> dbf,
             IDbContextFactory<QueryDbContext> qdbf,
             IBackupService backupService,
-            ProxmoxService proxmoxService,
             IRestoreService restoreService,
             IAppTimeZoneService tz)
         {
             _dbf = dbf;
             _qdbf = qdbf;
             _backupService = backupService;
-            _proxmoxService = proxmoxService;
             _restoreService = restoreService;
             _tz = tz;
         }
 
-        public async Task<IActionResult> Index(CancellationToken ct)
+        public async Task<IActionResult> Index(CancellationToken ct, string? datastore = null)
         {
             await using var db = await _dbf.CreateDbContextAsync(ct);
             await using var qdb = await _qdbf.CreateDbContextAsync(ct);
+
+            datastore = datastore?.Trim();
+            ViewData["SelectedDatastore"] = datastore ?? string.Empty;
 
             // 1) All backup records (newest first)
             var backups = await db.BackupRecords
@@ -71,17 +74,27 @@ namespace BareProx.Controllers
             if (backups.Count == 0)
                 return View(new List<RestoreVmGroupViewModel>());
 
-            // 2) Latest NetApp snapshot row per JobId (from Query DB)
+            var backupJobIds = backups.Select(r => r.JobId).Distinct().ToArray();
+            var datastoresByJob = await db.Jobs.AsNoTracking()
+                .Where(j => backupJobIds.Contains(j.Id) && j.Type == "Backup")
+                .ToDictionaryAsync(j => j.Id, j => j.RelatedVm, ct);
+
+            // 2) Match each backup to its own snapshot, never merely the last
+            // snapshot of the job (different snapshots can share a JobId).
             var snaps = await qdb.NetappSnapshots
                 .AsNoTracking()
                 .ToListAsync(ct);
 
-            var latestSnapByJob = snaps
-                .GroupBy(s => s.JobId)
+            var snapByJobAndName = snaps
+                .GroupBy(s => (s.JobId, s.SnapshotName))
                 .ToDictionary(
                     g => g.Key,
-                    g => g.OrderByDescending(s => s.CreatedAt).First()
+                    g => g.OrderByDescending(s => s.LastChecked).First()
                 );
+            // A stale "missing" observation is not an availability proof.
+            // Fail open for display on unknown/stale state, but do not show
+            // restore points known missing on BOTH primary and secondary.
+            var absenceFreshSince = DateTime.UtcNow.AddMinutes(-8);
 
             // 3) Hostname -> Cluster mapping (main DB)
             var hostRows = await db.ProxmoxHosts
@@ -102,11 +115,19 @@ namespace BareProx.Controllers
             var flat = new List<RestoreViewModel>(backups.Count);
             foreach (var r in backups)
             {
-                latestSnapByJob.TryGetValue(r.JobId, out var snap);
+                snapByJobAndName.TryGetValue((r.JobId, r.SnapshotName), out var snap);
+                if (snap is not null && snap.LastChecked >= absenceFreshSince &&
+                    !snap.ExistsOnPrimary && !snap.ExistsOnSecondary)
+                    continue; // Verified missing on all known ONTAP locations.
 
                 var clusterInfo = hostToCluster.TryGetValue(r.HostName, out var hc)
                     ? hc
                     : new { ClusterId = 0, ClusterName = "(Unknown cluster)" };
+
+                // Backup jobs record the Proxmox storage ID. Older records can fall back to the saved volume name.
+                var datastoreName = datastoresByJob.GetValueOrDefault(r.JobId);
+                if (string.IsNullOrWhiteSpace(datastoreName))
+                    datastoreName = r.StorageName;
 
                 flat.Add(new RestoreViewModel
                 {
@@ -116,7 +137,7 @@ namespace BareProx.Controllers
                     VmId = r.VMID.ToString(),
                     SnapshotName = r.SnapshotName,
                     VolumeName = r.StorageName,
-                    StorageName = r.StorageName,
+                    StorageName = datastoreName ?? string.Empty,
                     ClusterName = clusterInfo.ClusterName,
                     ClusterId = clusterInfo.ClusterId,
                     TimeStamp = _tz.ConvertUtcToApp(r.TimeStamp),
@@ -127,8 +148,16 @@ namespace BareProx.Controllers
                 });
             }
 
-            // 5) Group by Cluster -> VM
+            ViewData["Datastores"] = flat.Select(point => point.StorageName)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            // 5) Filter restore points before selecting the newest backup for each VM.
             var grouped = flat
+                .Where(point => string.IsNullOrEmpty(datastore) ||
+                    string.Equals(point.StorageName, datastore, StringComparison.OrdinalIgnoreCase))
                 .GroupBy(x => new { x.ClusterId, x.ClusterName, x.VmId, x.VmName })
                 .Select(g => new RestoreVmGroupViewModel
                 {
@@ -166,6 +195,69 @@ namespace BareProx.Controllers
             if (cluster == null)
                 return StatusCode(500, "Cluster not configured");
 
+            var (actualVolume, resolvedControllerId, usedSecondary, snap) =
+                await ResolveSourceAsync(db, qdb, record, controllerId, target, ct);
+
+            var originalHost = cluster.Hosts
+                .FirstOrDefault(h => string.Equals(h.Hostname, record.HostName, StringComparison.OrdinalIgnoreCase));
+
+            var vm = new RestoreFormViewModel
+            {
+                BackupId = record.Id,
+                ClusterId = clusterId,
+                ControllerId = resolvedControllerId > 0 ? resolvedControllerId : controllerId, // prefer resolved
+                // Reflect actual source side (where we will clone from)
+                Target = usedSecondary ? "Secondary" : "Primary",
+                VmId = record.VMID.ToString(),
+                VmName = record.VmName,
+                SnapshotName = record.SnapshotName,
+                VolumeName = actualVolume,
+                OriginalConfig = record.ConfigurationJson,
+                CloneVolumeName = $"clone_{record.VMID}_{_tz.ConvertUtcToApp(DateTime.UtcNow):yyyy-MM-dd-HH-mm}",
+                StartDisconnected = false,
+                OriginalHostAddress = originalHost?.HostAddress,
+                OriginalHostName = originalHost?.Hostname,
+                UsedProxmoxSnapshot = record.UseProxmoxSnapshot,
+                VmState = record.WithMemory
+            };
+
+            vm.HostOptions = cluster.Hosts
+                .Select(h => new SelectListItem
+                {
+                    Value = h.HostAddress,
+                    Text = $"{h.Hostname} ({h.HostAddress})"
+                })
+                .ToList();
+
+            if (snap is not null && snap.LastChecked >= DateTime.UtcNow.AddMinutes(-8) &&
+                !snap.ExistsOnPrimary && !snap.ExistsOnSecondary)
+                return Conflict("This restore point is no longer present on either ONTAP location.");
+
+            // Soft warnings for target availability based on the actual source side we resolved
+            if (usedSecondary)
+            {
+                if (!(snap?.ExistsOnSecondary ?? false))
+                {
+                    TempData["Warning"] =
+                        "Restoring from secondary without a confirmed secondary snapshot; using best-effort volume mapping.";
+                }
+            }
+            else
+            {
+                if (!(snap?.ExistsOnPrimary ?? false))
+                {
+                    TempData["Warning"] =
+                        "Restoring from primary without a confirmed primary snapshot; using SelectedVolumes/controller mapping.";
+                }
+            }
+
+            return View(vm);
+        }
+
+        private static async Task<(string Volume, int ControllerId, bool Secondary, NetappSnapshot? Snapshot)> ResolveSourceAsync(
+            ApplicationDbContext db, QueryDbContext qdb, BackupRecord record, int controllerId,
+            string target, CancellationToken ct)
+        {
             // Snapshot row for this job *and this snapshot name* (from Query DB)
             var snap = await qdb.NetappSnapshots
                 .AsNoTracking()
@@ -228,7 +320,9 @@ namespace BareProx.Controllers
 
                 if (!string.IsNullOrWhiteSpace(record.StorageName))
                 {
-                    var sv = selectedVolumes.FirstOrDefault(v => v.VolumeName == record.StorageName);
+                    var sv = selectedVolumes.FirstOrDefault(v => v.Id == record.SelectedNetappVolumeId)
+                        ?? selectedVolumes.FirstOrDefault(v => v.VolumeName == record.StorageName &&
+                            (record.ControllerId <= 0 || v.NetappControllerId == record.ControllerId));
                     if (sv != null)
                     {
                         // We know which controller has this volume enabled; side is "best effort"
@@ -237,7 +331,7 @@ namespace BareProx.Controllers
                 }
 
                 // Final fallback: original volume + incoming controllerId (if > 0)
-                return (record.StorageName, controllerId > 0 ? controllerId : 0, wantSecondary);
+                return (record.StorageName, record.ControllerId > 0 ? record.ControllerId : controllerId, wantSecondary);
             }
 
             var (actualVolume, resolvedControllerId, usedSecondary) = ResolveSource();
@@ -249,59 +343,50 @@ namespace BareProx.Controllers
                     .FirstOrDefault(v => v.VolumeName == actualVolume)?.NetappControllerId ?? 0;
             }
 
-            var originalHost = cluster.Hosts
-                .FirstOrDefault(h => string.Equals(h.Hostname, record.HostName, StringComparison.OrdinalIgnoreCase));
+            return (actualVolume, resolvedControllerId, usedSecondary, snap);
+        }
 
-            var vm = new RestoreFormViewModel
+        [HttpGet]
+        [Authorize(Policy = BareProxPermissions.BackupRestore)]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+        public async Task<IActionResult> CheckNewVmid(int clusterId, string? hostAddress, int? vmid, int backupId, string? target,
+            [FromServices] IProxmoxOpsService ops, CancellationToken ct)
+        {
+            if (!ModelState.IsValid || (vmid.HasValue && !RestoreService.IsValidNewRestoreVmid(vmid.Value)))
+                return Json(new { available = false, message = "VMID must be between 100 and 999999999." });
+
+            await using var db = await _dbf.CreateDbContextAsync(ct);
+            var cluster = await db.ProxmoxClusters.Include(c => c.Hosts)
+                .AsNoTracking().FirstOrDefaultAsync(c => c.Id == clusterId, ct);
+            var host = cluster?.Hosts.FirstOrDefault(h => h.HostAddress == hostAddress);
+            if (cluster == null || host == null)
+                return Json(new { available = false, message = "Select a target host first." });
+            try
             {
-                BackupId = record.Id,
-                ClusterId = clusterId,
-                ControllerId = resolvedControllerId > 0 ? resolvedControllerId : controllerId, // prefer resolved
-                // Reflect actual source side (where we will clone from)
-                Target = usedSecondary ? "Secondary" : "Primary",
-                VmId = record.VMID.ToString(),
-                VmName = record.VmName,
-                SnapshotName = record.SnapshotName,
-                VolumeName = actualVolume,
-                OriginalConfig = record.ConfigurationJson,
-                CloneVolumeName = $"clone_{record.VMID}_{_tz.ConvertUtcToApp(DateTime.UtcNow):yyyy-MM-dd-HH-mm}",
-                StartDisconnected = false,
-                OriginalHostAddress = originalHost?.HostAddress,
-                OriginalHostName = originalHost?.Hostname,
-                UsedProxmoxSnapshot = record.UseProxmoxSnapshot,
-                VmState = record.WithMemory
-            };
-
-            vm.HostOptions = cluster.Hosts
-                .Select(h => new SelectListItem
-                {
-                    Value = h.HostAddress,
-                    Text = $"{h.Hostname} ({h.HostAddress})"
-                })
-                .ToList();
-
-            // Soft warnings for target availability based on the actual source side we resolved
-            if (usedSecondary)
-            {
-                if (!(snap?.ExistsOnSecondary ?? false))
-                {
-                    TempData["Warning"] =
-                        "Restoring from secondary without a confirmed secondary snapshot; using best-effort volume mapping.";
-                }
+                var backup = await db.BackupRecords.AsNoTracking().SingleOrDefaultAsync(r => r.Id == backupId, ct);
+                if (backup == null || target is not ("Primary" or "Secondary"))
+                    return Json(new { available = false, message = "Select a valid restore point." });
+                var id = await RestoreService.CheckNewRestoreVmidAsync(HttpContext.RequestServices,
+                    ops, cluster, host.HostAddress, vmid, ct);
+                if (target == "Primary")
+                    await RestoreService.RequireNewPrimaryImageDirectoryAbsentAsync(HttpContext.RequestServices,
+                        cluster, host, backup, id, ct);
+                return Json(new { available = true, vmid = id, message = $"VMID {id} is available." });
             }
-            else
+            catch (RestoreService.RestoreVmidConflictException ex)
             {
-                if (!(snap?.ExistsOnPrimary ?? false))
-                {
-                    TempData["Warning"] =
-                        "Restoring from primary without a confirmed primary snapshot; using SelectedVolumes/controller mapping.";
-                }
+                return Json(new { available = false, message = ex.Message });
             }
-
-            return View(vm);
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                return Json(new { available = false, message = vmid.HasValue
+                    ? $"VMID {vmid.Value} is in use or could not be verified."
+                    : "Could not suggest an available VMID. Enter an ID and retry." });
+            }
         }
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> PerformRestore(
             RestoreFormViewModel model,
             CancellationToken ct)
@@ -325,21 +410,43 @@ namespace BareProx.Controllers
                 return RedirectToAction(nameof(Index));
             }
 
-            var origHost = cluster.Hosts
-                .FirstOrDefault(h => h.HostAddress == model.OriginalHostAddress);
-
-            bool origExists = false;
-            if (origHost != null && int.TryParse(model.VmId, out var vmIdParsed))
+            var originalHost = cluster.Hosts.FirstOrDefault(h =>
+                string.Equals(h.Hostname, backup.HostName, StringComparison.OrdinalIgnoreCase));
+            await using var qdb = await _qdbf.CreateDbContextAsync(ct);
+            var (volume, controller, secondary, _) =
+                await ResolveSourceAsync(db, qdb, backup, model.ControllerId, model.Target, ct);
+            var resolvedTarget = secondary ? "Secondary" : "Primary";
+            if (controller <= 0 || controller != model.ControllerId ||
+                !string.Equals(resolvedTarget, model.Target, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(volume, model.VolumeName, StringComparison.Ordinal))
             {
-                origExists = await _proxmoxService.CheckIfVmExistsAsync(
-                    cluster,
-                    origHost,
-                    vmIdParsed,
-                    ct);
+                TempData["Error"] = "The restore source changed. Select the restore point again.";
+                return RedirectToAction(nameof(Index));
             }
+            model.VolumeName = volume;
+            model.ControllerId = controller;
+            model.Target = resolvedTarget;
+            model.VmId = backup.VMID.ToString();
+            if (!int.TryParse(model.VmId, out var sourceVmid) || sourceVmid <= 0)
+            {
+                TempData["Error"] = "The source VMID is invalid.";
+                return RedirectToAction(nameof(Index));
+            }
+            model.VmName = backup.VmName ?? "";
+            model.SnapshotName = backup.SnapshotName;
+            model.OriginalConfig = backup.ConfigurationJson;
+            model.OriginalHostAddress = originalHost?.HostAddress ?? "";
+            model.OriginalHostName = originalHost?.Hostname ?? "";
+            model.UsedProxmoxSnapshot = backup.UseProxmoxSnapshot;
+            model.VmState = backup.WithMemory;
+            model.RollbackSnapshot &= backup.UseProxmoxSnapshot;
 
-            if (model.RestoreType == RestoreType.ReplaceOriginal && !origExists)
-                model.RestoreType = RestoreType.CreateNew;
+            if (!Enum.IsDefined(model.RestoreType) ||
+                (model.RestoreType == RestoreType.ReplaceOriginal && !model.ConfirmReplace))
+            {
+                TempData["Error"] = "Confirm replacement of the existing VM to continue.";
+                return RedirectToAction(nameof(Index));
+            }
 
             var targetHost = cluster.Hosts
                 .FirstOrDefault(h => h.HostAddress == model.HostAddress);
@@ -373,8 +480,51 @@ namespace BareProx.Controllers
                 return View("Restore", model);
             }
 
+            if (model.RestoreType == RestoreType.CreateNew)
+            {
+                if (!model.NewVmId.HasValue || !RestoreService.IsValidNewRestoreVmid(model.NewVmId.Value))
+                    ModelState.AddModelError(nameof(model.NewVmId), "Enter a VMID between 100 and 999999999.");
+                else
+                {
+                    try
+                    {
+                        await RestoreService.CheckNewRestoreVmidAsync(HttpContext.RequestServices,
+                            HttpContext.RequestServices.GetRequiredService<IProxmoxOpsService>(),
+                            cluster, targetHost.HostAddress, model.NewVmId, ct);
+                        if (model.Target == "Primary")
+                            await RestoreService.RequireNewPrimaryImageDirectoryAbsentAsync(HttpContext.RequestServices,
+                                cluster, targetHost, backup, model.NewVmId.Value, ct);
+                    }
+                    catch (RestoreService.RestoreVmidConflictException ex)
+                    {
+                        ModelState.AddModelError(nameof(model.NewVmId), ex.Message);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        ModelState.AddModelError(nameof(model.NewVmId),
+                            $"VMID {model.NewVmId} is in use or could not be verified. Choose an available VMID and retry.");
+                    }
+                }
+                if (ModelState[nameof(model.NewVmId)]?.Errors.Count > 0)
+                {
+                    model.HostOptions = cluster.Hosts.Select(h => new SelectListItem
+                    {
+                        Value = h.HostAddress,
+                        Text = $"{h.Hostname} ({h.HostAddress})"
+                    }).ToList();
+                    return View("Restore", model);
+                }
+            }
+            else
+                model.NewVmId = null;
+
             var success = await _restoreService.RunRestoreAsync(model, ct);
-            TempData["Message"] = success ? "Restore queued" : "Restore failed";
+            if (!success)
+            {
+                TempData["RestoreError"] = "A restore for this VM is already queued or running, or its identity could not be verified.";
+                return RedirectToAction("Index", "Jobs");
+            }
+            TempData["Message"] = "Restore queued";
             return RedirectToAction(nameof(Index));
         }
     }

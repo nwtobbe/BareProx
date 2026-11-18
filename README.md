@@ -86,7 +86,7 @@ sudo usermod -aG docker bareprox
 ### Docker Compose
 
 There is a \`docker-compose.yml\` file included for easy deployment.  
-It uses the prebuilt **BareProx** Docker image based on the official .NET 8 runtime.
+It uses the prebuilt **BareProx** Docker image based on the official .NET 10 runtime.
 
 1. **Create host directories for config and data:**
 
@@ -150,10 +150,11 @@ Configuration files will and logs appear under \`/var/bareprox/config\`, and the
 
 ## Configuration
 
-Browse to **https://&lt;HOST&gt;** and log in with the default user **Overseer** and password **P@ssw0rd!**  
+Browse to **https://&lt;HOST&gt;**
 Use the web UI to:
 
-- Configure DB and restart the application.  
+- Configure DB and restart the application.
+- Create an admin user and log in.
 - View Proxmox cluster health and snapshot status.  
 - Configure new backup tasks and SnapMirror relationships.  
 - Monitor job history and logs.
@@ -162,7 +163,7 @@ Use the web UI to:
 
 - Set TimeZone  
 - Regenerate certificate if needed or Import a real certificate
-- Enable experimental features (if any)
+- Enable migration
 
 ### NetApp Controllers
 
@@ -182,6 +183,21 @@ There is no API currently to do this automatically.
 When done, click **Authenticate**.  
 And don’t forget to select datastores to use.
 
+### Migration from VMware
+
+Supported OS:s for automatic migration are listed below.
+| Guest OS | Supported versions (64-bit) |
+| --- | --- |
+| Windows Server | 2012 R2, 2016, 2019, 2022, 2025 |
+| Ubuntu LTS | 22.04, 24.04, 26.04 |
+| Debian | 12, 13 |
+| Red Hat Enterprise Linux | 8, 9, 10 |
+| Rocky Linux | 8, 9, 10 |
+| AlmaLinux | 9, 10 |
+| CentOS Stream | 9, 10 |
+
+**Manual migrations** are possible for other OS:s, but you will need to install the QEMU guest agent and configure the network manually.
+
 ---
 
 ## Ports Used / Firewall
@@ -194,7 +210,7 @@ And don’t forget to select datastores to use.
 
 ## Things Not Working / Known Issues
 
-- **TPM devices:** Proxmox does not allow snapshots of VMs with TPM devices. Under testing.
+- **TPM devices:** On datastores with snapshots as volume chains active. We are waiting for a fix from Proxmox. "support for online removal of the top-most snapshot."
 - **Cloud-Init drives:** Delete and recreate them after restore. They are temporary devices.
 - ~~**Exclude from backup** You can exclude vm:s from backup but.. there is no code currently that does the actual exclusion.~~
 - **VMware migration:** Only basic VM migration is supported. No advanced features like snapshots, linked clones, etc.

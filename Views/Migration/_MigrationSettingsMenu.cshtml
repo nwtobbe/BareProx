@@ -1,0 +1,62 @@
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model string
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@inject BareProx.Services.Migration.VCenterSettingsStore VCenterSettings
+@{
+    var initialPane = Model;
+    var clusterId = ViewData["MigrationSettingsClusterId"] as int?;
+    var showLinuxPackages = false;
+    if (User.Identity?.IsAuthenticated == true && User.IsInRole(BareProxRoles.Administrator) &&
+        (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationSettingsManage)).Succeeded)
+    {
+        var config = await VCenterSettings.ReadAsync(Context.RequestAborted);
+        showLinuxPackages = !string.IsNullOrWhiteSpace(config.Server) &&
+            !string.IsNullOrWhiteSpace(config.Username) && !string.IsNullOrWhiteSpace(config.EncryptedPassword);
+    }
+    var panes = new[] {
+        (Key: "datastores", Title: "Migration datastores", Icon: "▤"),
+        (Key: "vmid", Title: "Destination VMID", Icon: "#"),
+        (Key: "vcenter", Title: "vCenter credentials", Icon: "◇"),
+        (Key: "concurrency", Title: "Migration concurrency", Icon: "☷"),
+        (Key: "verification", Title: "Disk verification", Icon: "✓"),
+        (Key: "timeouts", Title: "Migration timeouts", Icon: "◷")
+    };
+}
+
+    <nav class="settings-menu" aria-label="Migration settings">
+        <div class="title">Settings</div>
+        @foreach (var pane in panes)
+        {
+            <a class="item @(initialPane == pane.Key ? "active" : "")"
+               aria-current="@(initialPane == pane.Key ? "page" : null)"
+               asp-action="Settings" asp-route-clusterId="@clusterId" asp-route-pane="@pane.Key">
+                <span class="settings-icon" aria-hidden="true">@pane.Icon</span><span>@pane.Title</span>
+            </a>
+        }
+        @if (showLinuxPackages)
+        {
+            <a class="item @(initialPane == "linuxpackages" ? "active" : "")" aria-current="@(initialPane == "linuxpackages" ? "page" : null)" asp-action="LinuxPackages" asp-route-clusterId="@clusterId"><span class="settings-icon" aria-hidden="true">↓</span><span>Linux offline packages</span></a>
+        }
+    </nav>

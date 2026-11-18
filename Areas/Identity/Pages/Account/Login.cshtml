@@ -1,49 +1,121 @@
-﻿@page
-@model BareProx.Areas.Identity.Pages.Account.LoginModel
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
 
+@page
+@model BareProx.Areas.Identity.Pages.Account.LoginModel
 @{
+    Layout = null;
     ViewData["Title"] = "Log in";
 }
 
-<div class="d-flex justify-content-center align-items-center vh-100 bg-light">
-    <div class="card shadow-sm p-4" style="max-width: 400px; width: 100%;">
-        <h3 class="card-title text-center mb-4">Log in</h3>
-
-        <form method="post" novalidate>
-            <div asp-validation-summary="ModelOnly" class="text-danger mb-3"></div>
-
-            <div class="form-floating mb-3">
-                <input asp-for="Input.Email"
-                       type="text"
-                       class="form-control"
-                       placeholder="Username"
-                       autocomplete="username" />
-                <label asp-for="Input.Email">Username</label>
-                <span asp-validation-for="Input.Email" class="text-danger small"></span>
-            </div>
-
-            <div class="form-floating mb-3">
-                <input asp-for="Input.Password"
-                       type="password"
-                       class="form-control"
-                       placeholder="Password"
-                       autocomplete="current-password" />
-                <label asp-for="Input.Password">Password</label>
-                <span asp-validation-for="Input.Password" class="text-danger small"></span>
-            </div>
-
-            <div class="form-check mb-4">
-                <input asp-for="Input.RememberMe" class="form-check-input" />
-                <label asp-for="Input.RememberMe" class="form-check-label">
-                    Remember me
-                </label>
-            </div>
-
-            <button type="submit" class="btn btn-primary w-100 mb-2">Log in</button>
-        </form>
-    </div>
-</div>
-
-@section Scripts {
+<!DOCTYPE html>
+<html lang="en" data-bareprox-theme="dark" data-bs-theme="dark">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b1523" />
+    <title>@ViewData["Title"] - BareProx</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/bareprox-themes.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/login.css" asp-append-version="true" />
+</head>
+<body class="bareprox-login">
+    <div class="login-wallpaper" aria-hidden="true"></div>
+    <header class="login-brand" aria-label="BareProx"><strong>Bare</strong><span>Prox</span></header>
+    <main class="login-stage">
+        <section class="login-panel" aria-labelledby="login-title">
+            <p class="login-kicker">Infrastructure management</p>
+            <h1 id="login-title">Sign in</h1>
+            @if (Model.Request.Query["reason"].ToString() == "idle")
+            {
+                <p role="status">Your session ended after inactivity. Sign in to continue.</p>
+            }
+            @if (Model.AwaitingTwoFactor)
+            {
+                <form method="post" asp-page-handler="TwoFactor" asp-route-returnUrl="@Model.ReturnUrl">
+                    <input type="hidden" name="rememberMe" value="@(Model.RememberMe ? "true" : "false")" />
+                    <input type="hidden" name="recovery" value="@(Model.UseRecoveryCode ? "true" : "false")" />
+                    <div asp-validation-summary="ModelOnly" class="login-errors text-danger mb-3" role="alert"></div>
+                    <div class="login-field mb-3">
+                        @if (Model.UseRecoveryCode)
+                        {
+                            <label for="sign-in-code" class="form-label">Recovery code</label>
+                            <input id="sign-in-code" name="code" class="form-control"
+                                   autocomplete="off" maxlength="32" autofocus required />
+                        }
+                        else
+                        {
+                            <label for="sign-in-code" class="form-label">Authenticator code</label>
+                            <input id="sign-in-code" name="code" class="form-control"
+                                   inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus required />
+                        }
+                    </div>
+                    @if (!Model.UseRecoveryCode && Model.CanRememberBrowser)
+                    {
+                        <div class="form-check login-remember mb-4">
+                            <input type="checkbox" id="remember-browser" name="rememberBrowser" value="true" class="form-check-input" />
+                            <label for="remember-browser" class="form-check-label">Remember this browser</label>
+                        </div>
+                    }
+                    <button type="submit" class="btn btn-primary login-submit w-100">Verify and sign in</button>
+                </form>
+                <form method="post" asp-page-handler="Restart" asp-route-returnUrl="@Model.ReturnUrl"
+                      class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+                    @if (Model.CanUseRecoveryCode)
+                    {
+                        <a class="btn login-secondary" asp-page="./Login" asp-route-returnUrl="@Model.ReturnUrl"
+                           asp-route-rememberMe="@Model.RememberMe" asp-route-recovery="@(!Model.UseRecoveryCode)">
+                            @(Model.UseRecoveryCode ? "Use an authenticator code" : "Use a recovery code")
+                        </a>
+                    }
+                    <button type="submit" class="btn login-secondary">Start again</button>
+                </form>
+            }
+            else
+            {
+                <form method="post" asp-page="./Login" asp-route-returnUrl="@Model.ReturnUrl" novalidate>
+                    <div asp-validation-summary="ModelOnly" class="login-errors text-danger mb-3" role="alert"></div>
+                    <div class="login-field mb-3">
+                        <label asp-for="Input.Email" class="form-label">Username</label>
+                        <input asp-for="Input.Email" type="text" class="form-control"
+                               placeholder="Username" autocomplete="username" autofocus />
+                        <span asp-validation-for="Input.Email" class="text-danger small"></span>
+                    </div>
+                    <div class="login-field mb-3">
+                        <label asp-for="Input.Password" class="form-label">Password</label>
+                        <input asp-for="Input.Password" type="password" class="form-control"
+                               placeholder="Password" autocomplete="current-password" />
+                        <span asp-validation-for="Input.Password" class="text-danger small"></span>
+                    </div>
+                    <div class="form-check login-remember mb-4">
+                        <input asp-for="Input.RememberMe" class="form-check-input" />
+                        <label asp-for="Input.RememberMe" class="form-check-label">Remember me</label>
+                    </div>
+                    <button type="submit" class="btn btn-primary login-submit w-100">Log in</button>
+                </form>
+            }
+        </section>
+    </main>
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <partial name="_ValidationScriptsPartial" />
-}
+</body>
+</html>

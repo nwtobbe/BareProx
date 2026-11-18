@@ -1,4 +1,32 @@
-﻿@model List<StorageWithVMsDto>
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model List<StorageWithVMsDto>
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService RbacAuthorization
+@{
+    var canRunBackup = (await RbacAuthorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.BackupRun)).Succeeded;
+}
 
 @if (ViewBag.Warning is string warningMessage)
 {
@@ -7,12 +35,23 @@
     </div>
 }
 
-<h2 class="mb-3">Proxmox Storage</h2>
+<style>
+    .storage-vm-toggle::before {
+        content: "+";
+        color: var(--app-muted);
+    }
+
+    .storage-vm-toggle[aria-expanded="true"]::before {
+        content: "−";
+    }
+</style>
+
+<h1 class="mb-3">Proxmox Storage</h1>
 
 <!-- Global VM Search -->
 <div class="input-group mb-4">
     <span class="input-group-text">Search VMs</span>
-    <input type="text" id="vmSearch" class="form-control" placeholder="Search by VM name or ID…">
+    <input type="text" id="vmSearch" class="form-control field-md" placeholder="Search by VM name or ID…">
     <button type="button" id="vmSearchClear" class="btn btn-outline-secondary">Clear</button>
 </div>
 
@@ -28,14 +67,13 @@
     <div class="card mb-3 storage-card" data-storage-name="@s.StorageName">
         <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2" id="@headingId">
             <div class="d-flex align-items-center gap-2">
-                <button class="btn btn-sm btn-outline-secondary"
+                <button class="btn btn-sm btn-outline-secondary storage-vm-toggle"
                         type="button"
                         data-bs-toggle="collapse"
                         data-bs-target="#@collapseId"
                         aria-expanded="false"
-                        aria-controls="@collapseId">
-                    <span class="collapse-label">Show VMs</span>
-                </button>
+                        aria-controls="@collapseId"
+                        aria-label="Toggle VMs on @s.StorageName"></button>
 
                 <strong>@s.StorageName</strong>
 
@@ -60,6 +98,7 @@
                         class="btn btn-sm btn-primary"
                         data-bs-toggle="modal"
                         data-bs-target="#backupModal"
+                        disabled="@(!canRunBackup)"
                         data-storage="@s.StorageName"
                         data-cluster="@s.ClusterId"
                         data-controllerid="@s.NetappControllerId"
@@ -104,7 +143,8 @@
         <form asp-controller="Backup"
               asp-action="StartBackupNow"
               method="post"
-              id="backupNowForm">
+              id="backupNowForm"
+              asp-antiforgery="true">
 
             <!-- Hidden fields populated on open -->
             <input type="hidden" name="StorageName" id="modalStorageName" />
@@ -192,7 +232,7 @@
                     <!-- ==================== SnapMirror Label ==================== -->
                     <div class="mb-3">
                         <label for="LabelSelect" class="form-label">Snapmirror Label</label>
-                        <select id="LabelSelect" name="Label" class="form-select">
+                        <select id="LabelSelect" name="Label" class="form-select field-md">
                             <option value="Manual">Manual</option>
                             <option value="hourly">hourly</option>
                             <option value="daily">daily</option>
@@ -203,17 +243,17 @@
                     <!-- ==================== Retention (max = 256) ==================== -->
                     <div class="mb-3">
                         <label class="form-label">Retention</label>
-                        <div class="input-group">
+                        <div class="d-flex align-items-center gap-2">
                             <input type="number"
                                    name="RetentionCount"
                                    id="RetentionCount"
-                                   class="form-control"
+                                   class="form-control field-xs"
                                    min="1"
                                    max="256"
                                    value="7" />
                             <select name="RetentionUnit"
                                     id="RetentionUnit"
-                                    class="form-select">
+                                    class="form-select field-sm">
                                 <option value="Hours">Hours</option>
                                 <option value="Days" selected>Days</option>
                                 <option value="Weeks">Weeks</option>
@@ -240,17 +280,17 @@
                     <!-- ==================== “Locked for:” inputs ==================== -->
                     <div class="mb-3 d-none" id="lockingRetention">
                         <label class="form-label">Locked for:</label>
-                        <div class="input-group">
+                        <div class="d-flex align-items-center gap-2">
                             <input type="number"
                                    name="LockRetentionCount"
                                    id="LockRetentionCount"
-                                   class="form-control"
+                                   class="form-control field-xs"
                                    min="1"
                                    max="30"
                                    value="1" />
                             <select name="LockRetentionUnit"
                                     id="LockRetentionUnit"
-                                    class="form-select">
+                                    class="form-select field-sm">
                                 <option value="Hours">Hours</option>
                                 <option value="Days">Days</option>
                                 <option value="Weeks">Weeks</option>
@@ -278,7 +318,7 @@
 
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
-                    <button type="submit" class="btn btn-success">Run Now</button>
+                    <button type="submit" class="btn btn-success" disabled="@(!canRunBackup)">Run Now</button>
                 </div>
             </div>
         </form>
@@ -288,18 +328,6 @@
 @section Scripts {
     <script>
         document.addEventListener("DOMContentLoaded", function () {
-            // ----- Collapse label toggle -----
-            document.querySelectorAll('.storage-card .collapse').forEach(c => {
-                c.addEventListener('shown.bs.collapse', () => {
-                    const lbl = c.closest('.storage-card')?.querySelector('.collapse-label');
-                    if (lbl) lbl.textContent = 'Hide VMs';
-                });
-                c.addEventListener('hidden.bs.collapse', () => {
-                    const lbl = c.closest('.storage-card')?.querySelector('.collapse-label');
-                    if (lbl) lbl.textContent = 'Show VMs';
-                });
-            });
-
             // ----- Global VM Search -----
             const searchInput = document.getElementById('vmSearch');
             const clearBtn = document.getElementById('vmSearchClear');
@@ -516,7 +544,7 @@
                     const runBtn = document.querySelector('#backupNowForm .btn.btn-success');
                     const missingSelectedVol = (selVolVal === '0' || selVolVal === '');
                     if (noSelVolAlert) noSelVolAlert.classList.toggle('d-none', !missingSelectedVol);
-                    if (runBtn) runBtn.disabled = missingSelectedVol;
+                    if (runBtn) runBtn.disabled = @(!canRunBackup ? "true" : "false") || missingSelectedVol;
 
                     // Label & replicate
                     if (labelSelect) {
@@ -588,7 +616,25 @@
 
             // ------- Ensure hidden fallbacks don't override checked checkboxes -------
             const form = document.getElementById('backupNowForm');
-            form?.addEventListener('submit', function () {
+            let backupSubmitting = false;
+            const backupSubmitButton = form?.querySelector('button[type="submit"]');
+            const originalBackupLabel = backupSubmitButton?.textContent;
+            window.addEventListener('pageshow', () => {
+                if (!backupSubmitting) return;
+                backupSubmitting = false;
+                if (backupSubmitButton) {
+                    backupSubmitButton.disabled = @(!canRunBackup ? "true" : "false") || !document.getElementById('modalSelectedVolumeId').value || document.getElementById('modalSelectedVolumeId').value === '0';
+                    backupSubmitButton.textContent = originalBackupLabel;
+                }
+            });
+            form?.addEventListener('submit', function (event) {
+                if (event.defaultPrevented) return;
+                if (backupSubmitting || backupSubmitButton?.disabled) { event.preventDefault(); return; }
+                backupSubmitting = true;
+                if (backupSubmitButton) {
+                    backupSubmitButton.disabled = true;
+                    backupSubmitButton.textContent = 'Starting backup…';
+                }
                 // ReplicateToSecondary
                 const replicateToggle = document.getElementById('ReplicateToSecondaryToggle');
                 const hiddenReplicateFallback = form.querySelector('input[type="hidden"][name="ReplicateToSecondary"]');

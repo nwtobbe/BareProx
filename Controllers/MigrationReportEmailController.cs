@@ -1,5 +1,25 @@
 /*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
  * Copyright (C) 2025-2026 Tobias Modig
  * SPDX-License-Identifier: AGPL-3.0-only
  */
@@ -21,10 +41,8 @@ public sealed class MigrationReportEmailPageModel
     public string? Error { get; set; }
 }
 
-#if !DEBUG
-[Authorize]
-#endif
 [Route("Migration/Reports/Email")]
+[Authorize]
 public sealed class MigrationReportEmailController : Controller
 {
     private readonly MigrationReportMailService _mail;

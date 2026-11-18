@@ -1,0 +1,131 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Models.RolePermissionsVm
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    ViewData["Title"] = "Roles";
+    var canManageUsers = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.UsersManage)).Succeeded;
+}
+
+<div class="settings-shell">
+    <partial name="_ApplicationSettingsMenu" model="@("roles")" />
+    <section class="users-roles-page" aria-label="Role permissions">
+        @if (TempData["Msg"] is string message)
+        {
+            <div class="alert alert-success">@message</div>
+        }
+        @if (TempData["Error"] is string error)
+        {
+            <div class="alert alert-danger">@error</div>
+        }
+
+        <h1>Roles</h1>
+        <p class="text-muted">
+            View allows inspection. Manage enables changes and automatically includes View.
+        </p>
+        @foreach (var role in Model.RolePermissions.OrderBy(x => x.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            <details class="users-role-panel mb-2">
+                <summary class="users-role-summary fw-semibold">@role.Key <span class="text-muted fw-normal">(@role.Value.Length permissions)</span></summary>
+                <div class="users-role-body">
+                    @if (role.Key == BareProxRoles.Administrator)
+                    {
+                        <p class="text-muted mb-0">Administrator has all permissions.</p>
+                    }
+                    else
+                    {
+                        <form asp-action="UpdateRolePermissions" method="post" class="form-content-width" data-role-permissions
+                              data-migration-manage="@BareProxPermissions.MigrationManage"
+                              data-migration-actions="@string.Join(" ", BareProxPermissions.MigrationManagedActions)">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="RoleName" value="@role.Key" />
+                            <fieldset disabled="@(!canManageUsers)">
+                                <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-2">
+                                @foreach (var permission in Model.AvailablePermissions.Where(permission => BareProxRoles.CanGrant(role.Key, permission)))
+                                {
+                                    var id = "perm_" + role.Key.Replace(" ", "_") + "_" + permission.Replace(".", "_");
+                                    <div class="col">
+                                        <label for="@id" class="form-check users-permission-choice">
+                                            <input id="@id" class="form-check-input" type="checkbox"
+                                                   name="Permissions" value="@permission"
+                                                   checked="@role.Value.Contains(permission, StringComparer.Ordinal)"
+                                                   data-view-permission="@BareProxPermissions.ViewForManage(permission)" />
+                                            <span class="form-check-label small">@permission</span>
+                                        </label>
+                                    </div>
+                                }
+                                </div>
+                                <button type="submit" class="btn btn-outline-primary mt-3"
+                                        onclick="return confirm('Update this role for every assigned user?');">
+                                    Save role permissions
+                                </button>
+                            </fieldset>
+                        </form>
+                    }
+                </div>
+            </details>
+        }
+    </section>
+</div>
+
+@section Scripts {
+    <script>
+        document.querySelectorAll('[data-role-permissions]').forEach(form => {
+            const permissions = new Map(
+                Array.from(form.querySelectorAll('input[name="Permissions"]'), checkbox => [checkbox.value, checkbox]));
+            const manageMigration = permissions.get(form.dataset.migrationManage);
+            const migrationActions = form.dataset.migrationActions.split(' ')
+                .map(permission => permissions.get(permission)).filter(Boolean);
+            const explicitMigrationActions = new Map(migrationActions.map(checkbox => [checkbox, checkbox.checked]));
+
+            function syncPermissions() {
+                permissions.forEach(manage => {
+                    const view = permissions.get(manage.dataset.viewPermission);
+                    if (!view) return;
+                    if (manage.checked) view.checked = true;
+                    view.disabled = manage.checked;
+                });
+
+                migrationActions.forEach(action => {
+                    action.checked = manageMigration?.checked || explicitMigrationActions.get(action);
+                    action.disabled = Boolean(manageMigration?.checked);
+                });
+            }
+
+            form.addEventListener('change', event => {
+                if (!permissions.has(event.target.value)) return;
+                if (explicitMigrationActions.has(event.target)) {
+                    explicitMigrationActions.set(event.target, event.target.checked);
+                }
+                syncPermissions();
+            });
+
+            form.addEventListener('submit', () => permissions.forEach(checkbox => {
+                // A role can already have a granular grant independently of Migration Manage.
+                if (explicitMigrationActions.get(checkbox)) checkbox.disabled = false;
+            }));
+
+            syncPermissions();
+        });
+    </script>
+}

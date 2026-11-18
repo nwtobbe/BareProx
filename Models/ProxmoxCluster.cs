@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,7 +18,6 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
@@ -29,6 +28,7 @@ namespace BareProx.Models
         public int ClusterId { get; set; }
         public List<ProxmoxStorageDto> StorageList { get; set; } = new();
         public List<string> SelectedStorageIds { get; set; } = new();
+        public HashSet<string> LockedStorageIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
     public class ProxmoxStorageDto
@@ -104,12 +104,22 @@ namespace BareProx.Models
         public bool SshOk { get; set; }
     }
 
+    // Read-only policy returned by the destination cluster, not persisted.
+    public sealed record ProxmoxApiTokenPolicy(bool Configured, bool RequireExpiry,
+        long? MaxLifetimeSeconds, bool DefaultToMaxLifetime, bool DisallowExpiryExtension,
+        bool AllowExtensionOnRegenerate, bool RequirePrivilegeSeparation);
+    public sealed record ProxmoxApiTokenPolicyStatus(ProxmoxApiTokenPolicy? Policy,
+        DateTime? ActualExpiryUtc, bool? PrivilegeSeparated, string? Warning);
+    public sealed record ProxmoxTokenConfigurationResult(bool Success, string Message);
+
     // ---- ViewModel for auth options (place wherever you keep VMs) ----
     public class ProxmoxClusterAuthOptionsVm : IValidatableObject
     {
         public int Id { get; set; }
         public bool UseApiToken { get; set; } = true;
         public string? ApiTokenId { get; set; } // user@realm!tokenid or just tokenid
+        [DataType(DataType.Password)]
+        public string? ApiTokenSecret { get; set; } // optional import; never echoed
         public int? ApiTokenLifetimeDays { get; set; } = 180;
         public int ApiTokenRenewBeforeMinutes { get; set; } = 1440;
 

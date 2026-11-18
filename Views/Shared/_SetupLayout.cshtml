@@ -1,16 +1,53 @@
-﻿<!DOCTYPE html>
-<html>
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+BareProx first-run setup layout
+*@
+<!doctype html>
+<html lang="en" data-bareprox-theme="dark" data-bareprox-preference="system">
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width" />
-    <title>@ViewData["Title"]</title>
-    <link rel="stylesheet" href="~/css/site.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b1523" data-bareprox-theme-color />
+    <title>@ViewData["Title"] · BareProx</title>
+    <link rel="stylesheet" href="~/lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="~/css/bareprox-themes.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/setup.css" asp-append-version="true" />
+    <script src="~/js/bareprox-theme.js" asp-append-version="true"></script>
 </head>
-<body>
-    <div class="container mt-5">
-        @RenderBody()            <!-- ← this is where your Config.cshtml will appear -->
+<body class="setup-body">
+    <div class="setup-wallpaper" aria-hidden="true"></div>
+    <div class="setup-wrap">
+        <header class="setup-topbar">
+            <a class="setup-brand" href="/" aria-label="BareProx home"><strong>Bare</strong><span>Prox</span></a>
+            <span class="setup-env">First-run setup</span>
+        </header>
+        <main class="setup-content" id="main-content">
+            @RenderBody()
+        </main>
+        <footer class="setup-footer">
+            <span>BareProx · Infrastructure backup and migration</span>
+            <span>Secure first-run onboarding</span>
+        </footer>
     </div>
-
-    @RenderSection("Scripts", required: false)
+    <script src="~/lib/jquery/dist/jquery.min.js"></script>
+    @await RenderSectionAsync("Scripts", required: false)
 </body>
 </html>

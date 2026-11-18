@@ -1,0 +1,120 @@
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+.home-dashboard {
+    --dashboard-used: var(--app-accent);
+    --dashboard-total: var(--dashboard-warning);
+    --dashboard-success: var(--app-success);
+    --dashboard-warning: var(--app-warning);
+    --dashboard-danger: var(--app-danger);
+}
+
+.home-dashboard ::deep .dashboard-status {
+    --dashboard-status-color: var(--app-muted);
+    color: var(--dashboard-status-color);
+    background-color: color-mix(in srgb, var(--dashboard-status-color) 14%, var(--app-panel));
+    border: 1px solid color-mix(in srgb, var(--dashboard-status-color) 35%, var(--app-line));
+}
+
+.home-dashboard ::deep .dashboard-status-success {
+    --dashboard-status-color: var(--dashboard-success);
+}
+
+.home-dashboard ::deep .dashboard-status-warning {
+    --dashboard-status-color: var(--dashboard-warning);
+}
+
+.home-dashboard ::deep .dashboard-status-danger {
+    --dashboard-status-color: var(--dashboard-danger);
+}
+
+.home-dashboard ::deep .dashboard-version {
+    --dashboard-status-color: var(--app-accent);
+}
+
+.home-dashboard ::deep .dashboard-datastore-link {
+    color: var(--app-accent);
+    text-decoration: none;
+}
+
+.home-dashboard ::deep .dashboard-datastore-link:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 2px;
+}
+
+.dashboard-table ::deep .progress {
+    background-color: var(--app-line);
+}
+
+.dashboard-table ::deep .progress-bar {
+    background-color: var(--dashboard-success);
+}
+
+.dashboard-table ::deep .dashboard-capacity-warning {
+    background-color: var(--dashboard-danger);
+}
+
+.home-dashboard > .card .border-top,
+.home-dashboard > .card .card-footer,
+.home-dashboard ::deep .modal-header,
+.home-dashboard ::deep .dashboard-update-commands {
+    border-color: var(--app-line) !important;
+}
+
+.home-dashboard ::deep .dashboard-update-commands {
+    background-color: var(--app-side);
+    color: var(--app-ink);
+}
+
+.dashboard-table th:first-child,
+.dashboard-table td:first-child {
+    padding-inline-start: 1rem;
+}
+
+.dashboard-table th:last-child,
+.dashboard-table td:last-child {
+    padding-inline-end: 1rem;
+}
+
+.dashboard-utilization {
+    width: 30%;
+    min-width: 180px;
+}
+
+.dashboard-chart {
+    display: block;
+    width: 100%;
+    height: clamp(210px, 32vw, 310px);
+}
+
+.dashboard-legend {
+    display: inline-block;
+    width: 1.25rem;
+    margin-right: .25rem;
+    vertical-align: middle;
+}
+
+.dashboard-used {
+    border-top: 3px solid var(--dashboard-used);
+}
+
+.dashboard-total {
+    border-top: 2px dashed var(--dashboard-total);
+}

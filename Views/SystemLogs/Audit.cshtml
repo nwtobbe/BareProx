@@ -1,0 +1,109 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Services.Security.OperatorAuditTrail.Page
+@inject BareProx.Services.IAppTimeZoneService TimeZone
+@{
+    ViewData["Title"] = "Audit trail";
+}
+
+<div class="settings-shell">
+    <partial name="_ApplicationSettingsMenu" model="@("audit")" />
+
+    <section aria-labelledby="auditTrailTitle">
+        <h1 id="auditTrailTitle" class="mb-3">Audit trail</h1>
+        <form method="get" asp-action="Audit" class="d-flex flex-wrap align-items-end gap-2 mb-3" role="search">
+            <div>
+                <label for="auditSearch" class="form-label">Search by user, action, IP, target or outcome</label>
+                <input id="auditSearch" type="search" name="search" value="@Model.Search" maxlength="256"
+                       class="form-control form-control-sm field-md" />
+            </div>
+            <button class="btn btn-primary btn-sm" type="submit">Search</button>
+            @if (Model.Search.Length != 0)
+            {
+                <a asp-action="Audit" class="btn btn-outline-secondary btn-sm">Clear</a>
+            }
+        </form>
+        @if (Model.Unavailable)
+        {
+            <div class="alert alert-warning" role="alert">The audit database is unavailable. See System Logs for audit entries.</div>
+        }
+        else
+        {
+            <div class="card table-responsive">
+                <table class="table table-sm align-middle mb-0">
+                    <caption class="px-3">Operator requests and their outcomes · @TimeZone.AppTimeZone.DisplayName</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Time</th>
+                            <th scope="col">User</th>
+                            <th scope="col">Client IP</th>
+                            <th scope="col">Action</th>
+                            <th scope="col">Target</th>
+                            <th scope="col">Outcome</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @if (Model.Entries.Count == 0)
+                        {
+                            <tr><td colspan="6" class="text-body-secondary">No matching audit entries.</td></tr>
+                        }
+                        @foreach (var entry in Model.Entries)
+                        {
+                            var local = TimeZone.ConvertUtcToApp(entry.OccurredUtc.UtcDateTime);
+                            var tone = entry.Status >= 400 || (entry.Action == "Sign in" && entry.Outcome != "Signed in") ||
+                                entry.Outcome is "Access denied" or "Rejected"
+                                ? "text-danger" : "text-body-emphasis";
+                            <tr>
+                                <td class="text-nowrap">
+                                    <time datetime="@entry.OccurredUtc.ToString("O")">@local.ToString("yyyy-MM-dd HH:mm:ss")</time>
+                                </td>
+                                <th scope="row" class="text-break" title="@entry.ActorId">@entry.UserName</th>
+                                <td class="text-nowrap">@(string.IsNullOrWhiteSpace(entry.ClientIp) ? "—" : entry.ClientIp)</td>
+                                <td class="text-break">@entry.Action</td>
+                                <td class="text-break">@(entry.Target.Length == 0 ? "—" : entry.Target)</td>
+                                <td>
+                                    <span class="@tone">@entry.Outcome</span>
+                                    <span class="small text-body-secondary">HTTP @entry.Status</span>
+                                    <details class="small text-body-secondary">
+                                        <summary>Request details</summary>
+                                        <span class="text-break">@entry.Method · @entry.RequestId</span>
+                                    </details>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <nav class="d-flex gap-2 mt-3" aria-label="Audit history pages">
+                @if (Model.Before.HasValue)
+                {
+                    <a asp-action="Audit" asp-route-search="@Model.Search" class="btn btn-outline-secondary btn-sm">Latest entries</a>
+                }
+                @if (Model.NextBefore.HasValue)
+                {
+                    <a asp-action="Audit" asp-route-search="@Model.Search" asp-route-before="@Model.NextBefore"
+                       class="btn btn-outline-secondary btn-sm">Older entries</a>
+                }
+            </nav>
+        }
+    </section>
+</div>

@@ -1,4 +1,26 @@
-﻿@{
+﻿@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@{
     ViewData["Title"] = "About";
     var version = ViewData["Version"] as string;
 }
@@ -11,7 +33,7 @@
                 <img src="~/Pics/BareProx.svg"
                      alt="BareProx robotic cat logo"
                      style="height:48px;width:auto;" />
-                <h2 class="card-title m-0">About BareProx</h2>
+                <h1 class="card-title m-0">About BareProx</h1>
             </div>
 
             <!-- Tagline -->
@@ -42,7 +64,7 @@
 
             <!-- Gentle disclaimer / CTA -->
             <div class="alert alert-secondary small" role="note">
-                I’m not a professional developer — just a curious engineer.
+                I’m not a professional developer — just a curious technician.
                 Please <a href="https://github.com/nwtobbe/BareProx/issues" target="_blank" rel="noopener noreferrer">report bugs</a>,
                 suggest improvements, and help make it better — one snapshot at a time.<br />
                 ☕ <strong>No warranty included. No subscription needed. Just a lot of hope that BareProx survives out here in the wild.</strong>

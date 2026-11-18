@@ -1,6 +1,6 @@
 ;/*++
 ;
-;Copyright (c) 2012-2022 Red Hat Inc.
+;Copyright (c) 2012-2021 Red Hat Inc.
 ;
 ;
 ;Module Name:
@@ -19,7 +19,7 @@ Signature="$Windows NT$"
 Class=SCSIAdapter
 ClassGUID={4D36E97B-E325-11CE-BFC1-08002BE10318}
 Provider=%VENDOR%
-DriverVer = 07/21/2023,63.93.104.24000
+DriverVer = 12/02/2021,62.90.104.21500
 CatalogFile=vioscsi.cat
 DriverPackageType = PlugAndPlay
 DriverPackageDisplayName = %VirtioScsi.DeviceDesc%
@@ -47,9 +47,9 @@ vioscsi_Files_Driver = 12
 ;
 
 [Manufacturer]
-%VENDOR%   = VirtioScsi,NTamd64.6.3
+%VENDOR%   = VirtioScsi,NTamd64.6.2
 
-[VirtioScsi.NTamd64.6.3]
+[VirtioScsi.NTamd64.6.2]
 %VirtioScsi.DeviceDesc% = scsi_inst, PCI\VEN_1AF4&DEV_1004&SUBSYS_00081AF4&REV_00, PCI\VEN_1AF4&DEV_1004
 %VirtioScsi.DeviceDesc% = scsi_inst, PCI\VEN_1AF4&DEV_1048&SUBSYS_11001AF4&REV_01, PCI\VEN_1AF4&DEV_1048
 
@@ -98,11 +98,11 @@ HKR, "Parameters", "BusType", %REG_DWORD%, 0x0000000A
 HKR, "Interrupt Management",, 0x00000010
 HKR, "Interrupt Management\MessageSignaledInterruptProperties",, 0x00000010
 HKR, "Interrupt Management\MessageSignaledInterruptProperties", MSISupported, 0x00010001, 1
-HKR, "Interrupt Management\MessageSignaledInterruptProperties", MessageNumberLimit, 0x00010001, 258
+HKR, "Interrupt Management\MessageSignaledInterruptProperties", MessageNumberLimit, 0x00010001, 256
 HKR, "Interrupt Management\Affinity Policy",, 0x00000010
 HKR, "Interrupt Management\Affinity Policy", DevicePolicy, 0x00010001, 5
 HKR, "Interrupt Management\Affinity Policy", DevicePriority, 0x00010001, 3
-HKR, "Interrupt Management\Affinity Policy", GroupPolicy, 0x00010001, 1
+
 
 [Strings]
 ;

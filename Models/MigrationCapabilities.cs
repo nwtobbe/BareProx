@@ -1,7 +1,7 @@
-﻿/*
+/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -18,10 +18,11 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 namespace BareProx.Models
 {
     public record CpuOption(string Value, string Label);
+    // A result derived from live CPU feature evidence for every cluster node.
+    public record ClusterCpuRecommendation(string CpuType, bool Verified, int NodesChecked, string Note);
     public record NicModelOption(string Value, string Label);
     public record ScsiControllerOption(string Value, string Label);
     public record IsoOption(string Value, string Label);
@@ -31,12 +32,19 @@ namespace BareProx.Models
 
     public class MigrationCapabilities
     {
-        public IReadOnlyList<CpuOption> Cpus { get; set; } = Array.Empty<CpuOption>();
-        public IReadOnlyList<NicModelOption> Nics { get; set; } = Array.Empty<NicModelOption>();
-        public IReadOnlyList<ScsiControllerOption> ScsiControllers { get; set; } = Array.Empty<ScsiControllerOption>();
-        public IReadOnlyList<OsOption> OsTypes { get; set; } = Array.Empty<OsOption>();
+        public bool HaAvailable { get; set; }
+        public IReadOnlyList<CpuOption> Cpus { get; set; } = CapabilityCatalog.DefaultCpus;
+        public string DefaultCpuType { get; set; } = "x86-64-v2-AES";
+        public bool CpuDefaultVerified { get; set; }
+        public int CpuHostsChecked { get; set; }
+        public string CpuDefaultNote { get; set; } =
+            "Host CPU compatibility has not been verified. The compatibility-oriented x86-64-v2-AES model is preselected; review the cluster before starting.";
+        public IReadOnlyList<NicModelOption> Nics { get; set; } = CapabilityCatalog.DefaultNics;
+        public IReadOnlyList<ScsiControllerOption> ScsiControllers { get; set; } = CapabilityCatalog.DefaultScsi;
+        public IReadOnlyList<OsOption> OsTypes { get; set; } = CapabilityCatalog.DefaultOs;
 
-        // Populated live from Proxmox (leave empty here)
+        public bool VirtioIsoDiscoveryAvailable { get; set; }
+        public bool RefreshIncomplete { get; set; }
         public IReadOnlyList<BridgeOption> Bridges { get; set; } = Array.Empty<BridgeOption>();
         public IReadOnlyList<VlanOption> Vlans { get; set; } = Array.Empty<VlanOption>();
         public IReadOnlyList<IsoOption> VirtioIsos { get; set; } = Array.Empty<IsoOption>();
@@ -45,10 +53,11 @@ namespace BareProx.Models
     public static class CapabilityCatalog
     {
         // CPU types commonly exposed in the PVE UI (generic “x86-64-v*”, host passthrough, plus legacy kvm64)
-        // UI default for new VMs is typically x86-64-v2-AES, with v3/v4 also available on newer hosts.
+        // UI default is selected from live cluster-wide CPU features when verified.
+        // Keep v2-AES as the conservative, explicitly unverified fallback.
         public static readonly IReadOnlyList<CpuOption> DefaultCpus = new[]
         {
-            new CpuOption("x86-64-v2-AES", "x86-64-v2-AES (Default)"),
+            new CpuOption("x86-64-v2-AES", "x86-64-v2-AES (compatible)"),
             new CpuOption("x86-64-v3",     "x86-64-v3 (generic)"),
             new CpuOption("x86-64-v4",     "x86-64-v4 (generic)"),
             new CpuOption("host",          "Host CPU (passthrough)"),
@@ -109,3 +118,4 @@ namespace BareProx.Models
         };
     }
 }
+

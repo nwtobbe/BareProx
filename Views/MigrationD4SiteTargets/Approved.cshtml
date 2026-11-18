@@ -1,0 +1,31 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model string
+@{
+    ViewData["Title"] = "D4 target approval recorded";
+}
+<h1>Target approval recorded</h1>
+<p>The saved queue plan holds the SHA-256 of the approved UTF-8 policy:</p>
+<code>@Model</code>
+<p>This policy is bound automatically to the first native migration attempt when it is reserved. Keep the exact approved policy bytes for subsequent staging. BareProx stores the digest, not the target list. No policy upload or TCP probe has been started. The reviewed queue plan and policy cannot be replaced or edited. Ordinary migrations without a policy need no additional approval.</p>
+
+<a class="btn btn-outline-primary" href="@Url.Action("Migrate", "Migration")">Back to migration</a>

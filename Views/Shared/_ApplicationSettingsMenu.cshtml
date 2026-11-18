@@ -1,0 +1,82 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model string
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    var canViewSettings = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.SettingsView)).Succeeded;
+    var canViewUsers = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.UsersView)).Succeeded;
+}
+<nav class="settings-menu" id="settingsMenu" aria-label="Application configuration settings">
+    <div class="title">Settings</div>
+    @if (canViewSettings)
+    {
+        <a class="item @(Model == "general" ? "active" : "")" aria-current="@(Model == "general" ? "page" : null)"
+           asp-area="" asp-controller="Settings" asp-action="Config" asp-route-pane="general" data-pane="general">
+            <span class="settings-icon" aria-hidden="true">⚙</span> <span>General</span>
+        </a>
+        <a class="item @(Model == "account-security" ? "active" : "")" aria-current="@(Model == "account-security" ? "page" : null)"
+           asp-area="" asp-controller="Settings" asp-action="Config" asp-route-pane="account-security" data-pane="account-security">
+            <span class="settings-icon" aria-hidden="true">◇</span> <span>Account Security</span>
+        </a>
+    }
+    @if (canViewUsers)
+    {
+        <a class="item @(Model == "users" ? "active" : "")" aria-current="@(Model == "users" ? "page" : null)"
+           asp-area="" asp-controller="Users" asp-action="Index">
+            <span class="settings-icon" aria-hidden="true">♙</span> <span>Users</span>
+        </a>
+        <a class="item @(Model == "roles" ? "active" : "")" aria-current="@(Model == "roles" ? "page" : null)"
+           asp-area="" asp-controller="Users" asp-action="Roles">
+            <span class="settings-icon" aria-hidden="true">▤</span> <span>Roles</span>
+        </a>
+    }
+    @if (canViewSettings)
+    {
+        <a class="item @(Model == "notifications" ? "active" : "")" aria-current="@(Model == "notifications" ? "page" : null)"
+           asp-area="" asp-controller="Settings" asp-action="Config" asp-route-pane="notifications" data-pane="notifications">
+            <span class="settings-icon" aria-hidden="true">✉</span> <span>Notifications</span>
+        </a>
+        <a class="item @(Model == "certificates" ? "active" : "")" aria-current="@(Model == "certificates" ? "page" : null)"
+           asp-area="" asp-controller="Settings" asp-action="Config" asp-route-pane="certificates" data-pane="certificates">
+            <span class="settings-icon" aria-hidden="true">◇</span> <span>Certificates</span>
+        </a>
+    }
+    @if (canViewSettings)
+    {
+        <a class="item @(Model == "logs" ? "active" : "")" aria-current="@(Model == "logs" ? "page" : null)"
+           asp-area="" asp-controller="SystemLogs" asp-action="Index">
+            <span class="settings-icon" aria-hidden="true">≡</span> <span>Logs</span>
+        </a>
+        <a class="item @(Model == "audit" ? "active" : "")" aria-current="@(Model == "audit" ? "page" : null)"
+           asp-area="" asp-controller="SystemLogs" asp-action="Audit">
+            <span class="settings-icon" aria-hidden="true">▤</span> <span>Audit trail</span>
+        </a>
+    }
+    @if (canViewSettings)
+    {
+        <a class="item @(Model == "advanced" ? "active" : "")" aria-current="@(Model == "advanced" ? "page" : null)"
+           asp-area="" asp-controller="Settings" asp-action="Config" asp-route-pane="advanced" data-pane="advanced">
+            <span class="settings-icon" aria-hidden="true">☷</span> <span>Advanced</span>
+        </a>
+    }
+</nav>

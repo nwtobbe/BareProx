@@ -18,8 +18,8 @@
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
 
-
 using BareProx.Data;
+using Microsoft.AspNetCore.Authorization;
 using BareProx.Models;
 using BareProx.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -27,6 +27,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BareProx.Controllers
 {
+    [Authorize]
     public class JobsController : Controller
     {
         private readonly ApplicationDbContext _context;
@@ -38,7 +39,7 @@ namespace BareProx.Controllers
             _tz = tz;
         }
 
-        public async Task<IActionResult> Index(int pageSize = 50, CancellationToken ct = default)
+        public async Task<IActionResult> Index(int pageSize = 50, int? jobId = null, CancellationToken ct = default)
         {
             if (pageSize <= 0) pageSize = 50;
             if (pageSize > 1000) pageSize = 1000;
@@ -46,6 +47,7 @@ namespace BareProx.Controllers
             var jobs = await _context.Jobs
                 .AsNoTracking()
                 .OrderByDescending(j => j.StartedAt)
+                .ThenByDescending(j => j.Id)
                 .Take(pageSize)
                 .ToListAsync(ct);
 
@@ -63,6 +65,7 @@ namespace BareProx.Controllers
             }).ToList();
 
             ViewBag.PageSize = pageSize;
+            ViewBag.InitialJobId = jobId is > 0 ? jobId : null;
 
             return View(vm);
         }
@@ -83,6 +86,7 @@ namespace BareProx.Controllers
         }
 
         [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> Table(
        string status = "",
        string search = "",
@@ -91,6 +95,11 @@ namespace BareProx.Controllers
        int pageSize = 50,
        CancellationToken ct = default)
         {
+            // A page change or an aborted two-second dashboard poll cancels
+            // HttpContext.RequestAborted. Don't pass that browser token into
+            // EF Core's short, read-only query; otherwise normal navigation
+            // raises a first-chance TaskCanceledException in database opening.
+            if (ct.IsCancellationRequested) return StatusCode(499);
             if (pageSize <= 0) pageSize = 50;
             if (pageSize > 1000) pageSize = 1000;
 
@@ -102,7 +111,7 @@ namespace BareProx.Controllers
             if (!string.IsNullOrWhiteSpace(search))
                 query = query.Where(j => j.Type.Contains(search) || j.RelatedVm.Contains(search));
 
-            query = (sortColumn, asc) switch
+            var ordered = (sortColumn, asc) switch
             {
                 ("Type", true) => query.OrderBy(j => j.Type),
                 ("Type", false) => query.OrderByDescending(j => j.Type),
@@ -116,9 +125,7 @@ namespace BareProx.Controllers
                 _ => query.OrderByDescending(j => j.StartedAt)
             };
 
-            query = query.Take(pageSize);
-
-            var rawJobs = await query
+            var rawJobs = await ordered.ThenByDescending(j => j.Id).Take(pageSize)
                 .Select(j => new
                 {
                     j.Id,
@@ -129,7 +136,9 @@ namespace BareProx.Controllers
                     StartedAtUtc = j.StartedAt,
                     CompletedAtUtc = j.CompletedAt
                 })
-                .ToListAsync(ct);
+                .ToListAsync(CancellationToken.None);
+
+            if (ct.IsCancellationRequested) return StatusCode(499);
 
             var vmList = rawJobs.Select(j => new JobViewModel
             {
@@ -161,6 +170,7 @@ namespace BareProx.Controllers
 
         // Modal content (AJAX)
         [HttpGet]
+        [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
         public async Task<IActionResult> DetailsModal(int id, CancellationToken ct)
         {
             var model = await LoadJobDetailsAsync(id, ct);

@@ -1,0 +1,106 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Controllers.StorageMaintenanceController.Review
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    ViewData["Title"] = "Review stale volume";
+    var canManageStorage = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.InfrastructureManage)).Succeeded;
+}
+<h1 >Review stale volume: @Model.Volume.VolumeName</h1>
+<p class="text-muted">@Model.Volume.Vserver · Controller @Model.Volume.NetappControllerId · @Model.Volume.Uuid</p>
+<div class="alert alert-secondary">This page manages saved storage configuration and secondary restore routing. It does not delete ONTAP volumes or snapshots. All checks run again when you submit.</div>
+@if (Model.Error is not null) { <div class="alert alert-warning" role="alert">@Model.Error</div> }
+@if (Model.Error is null) {
+<div class="card mb-4">
+    <div class="card-header"><h2 class="h5 mb-0">Database changes on removal</h2></div>
+    <div class="card-body">
+        <ul class="mb-3">
+            <li>The exact saved volume UUID was confirmed absent. Remove this saved NetApp volume selection.</li>
+            <li>Remove @Model.Schedules.Count matching backup schedule(s), detaching their historical backup references.</li>
+            <li>Turn off replication on @Model.StopReplication.Count schedule(s) targeting this missing secondary. Their primary backups remain scheduled.</li>
+            <li>Keep @Model.Preserved backup record(s) with a live verified surviving copy.</li>
+            <li>Remove @Model.DeleteBackupIds.Count backup record(s) whose snapshots are absent at every known location, plus their per-VM results/logs.</li>
+            <li>Keep job history and exact retired-volume identity for future live absence checks.</li>
+        </ul>
+        @if (Model.Schedules.Any())
+        {
+            <p class="mb-1 fw-semibold">Schedules to remove</p>
+            <ul>@foreach (var schedule in Model.Schedules) { <li>@schedule.Name</li> }</ul>
+        }
+        @if (Model.Backups.Any())
+        {
+            <details class="mb-3"><summary>Backup record decisions (@Model.Backups.Count)</summary>
+                <ul class="mt-2">
+                @foreach (var backup in Model.Backups)
+                {
+                    <li>@backup.SnapshotName · VM @backup.VMID · @(Model.DeleteBackupIds.Contains(backup.Id) ? "Remove: all known copies absent" : "Keep: surviving copy verified")</li>
+                }
+                </ul>
+            </details>
+        }
+        <form asp-action="RemoveVolume" method="post" class="form-content-width">
+            <input type="hidden" name="reviewToken" value="@Model.ReviewToken" />
+            @Html.AntiForgeryToken()
+            <input type="hidden" name="id" value="@Model.Volume.Id" />
+            <label class="form-check mb-3"><input type="checkbox" class="form-check-input" name="acknowledge" value="true" required /><span class="form-check-label">I reviewed these database changes. I have accounted for any backups copied elsewhere that BareProx does not know about.</span></label>
+            <label class="form-label" for="removeConfirmation">Type @Model.Volume.VolumeName to remove this stale configuration</label>
+            <input class="form-control mb-3 field-md" id="removeConfirmation" name="confirmation" required autocomplete="off" />
+            <button type="submit" class="btn btn-outline-danger" disabled="@(!canManageStorage)">Remove stale configuration</button>
+        </form>
+    </div>
+</div>
+}
+@if (Model.Snapshots.Any(x => x.SecondaryControllerId == Model.Volume.NetappControllerId && x.SecondaryVolume == Model.Volume.VolumeName))
+{
+    <section class="card mb-4">
+        <div class="card-header"><h2 class="h5 mb-0">Moved secondary copy?</h2></div>
+        <div class="card-body">
+            <p>Configure and select the new volume under its new controller/SVM first. This action checks every recorded secondary snapshot on the new volume before updating historical restore routing. It does not create or modify a live SnapMirror relationship.</p>
+            <p class="text-muted">Historical records have snapshot names, not snapshot UUIDs. You must verify that the target belongs to the same backup lineage. Matching names alone cannot prove that.</p>
+            <form asp-action="RemapSecondary" method="post" class="form-content-width">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="id" value="@Model.Volume.Id" />
+                <label class="form-label" for="targetId">New secondary location</label>
+                <select class="form-select mb-3 field-sm" name="targetId" id="targetId" required>
+                    <option value="">Select a configured target</option>
+                    @foreach (var target in Model.Targets)
+                    {
+                        <option value="@target.Id">Controller @target.NetappControllerId · @target.Vserver / @target.VolumeName · @target.Uuid</option>
+                    }
+                </select>
+                <label class="form-check mb-3"><input class="form-check-input" type="checkbox" name="acknowledge" value="true" required /><span class="form-check-label">I verified that this is the relocated secondary copy of these backups, with the same backup lineage.</span></label>
+                <label class="form-label" for="remapConfirmation">Type the old volume name: @Model.Volume.VolumeName</label>
+                <input class="form-control mb-3 field-md" id="remapConfirmation" name="confirmation" required autocomplete="off" />
+                <button type="submit" class="btn btn-primary" disabled="@(!canManageStorage)">Verify snapshots and remap secondary</button>
+            </form>
+        </div>
+    </section>
+}
+<a asp-action="Index" class="btn btn-outline-secondary">Back to saved storage</a>
+@section Scripts {
+<script>
+document.querySelectorAll('form').forEach(form => form.addEventListener('submit', function () {
+    this.querySelectorAll('button').forEach(button => { button.disabled = true; button.textContent = 'Verifying…'; });
+}));
+</script>
+}

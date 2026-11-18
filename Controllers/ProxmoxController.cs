@@ -19,6 +19,7 @@
  */
 
 using BareProx.Data;
+using Microsoft.AspNetCore.Authorization;
 using BareProx.Models;
 using BareProx.Services;
 using BareProx.Services.Proxmox;
@@ -30,6 +31,7 @@ using System.ComponentModel.DataAnnotations;
 
 namespace BareProx.Controllers
 {
+    [Authorize]
     public class ProxmoxController : Controller
     {
         private readonly ApplicationDbContext _context;

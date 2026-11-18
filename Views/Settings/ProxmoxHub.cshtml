@@ -1,7 +1,32 @@
-﻿@using BareProx.Models
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@using BareProx.Models
 @model ProxmoxHubViewModel
 
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
 @{
+    var canManageInfrastructure = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.InfrastructureManage)).Succeeded;
     ViewData["Title"] = "Proxmox – Clusters";
     var hasSelection = Model.SelectedCluster != null;
 
@@ -11,20 +36,27 @@
 }
 
 <style>
-    #clusterTable tbody tr.cluster-row {
-        cursor: pointer;
+    /* Keep storage cells and mount paths readable in both application themes. */
+    #pane-storage #storageTable code {
+        color: var(--app-ink);
+        background: transparent;
+        overflow-wrap: anywhere;
     }
-
-        #clusterTable tbody tr.cluster-row:hover {
-            background-color: rgba(0,0,0,.03);
-        }
+    #pane-storage #storageTable .storage-type {
+        display: inline-block;
+        border: 1px solid var(--app-line);
+        border-radius: 2rem;
+        padding: .25rem .65rem;
+        color: var(--app-ink);
+        font-size: var(--fs-xs);
+    }
 
     /* Wizard/log styling */
     #clusterDiscoveryLog {
         font-family: monospace;
-        font-size: .8rem;
-        background: #111;
-        color: #eee;
+        font-size: var(--fs-xs);
+        background: var(--app-control);
+        color: var(--app-ink);
         padding: .5rem .75rem;
         border-radius: .35rem;
         max-height: 220px;
@@ -45,10 +77,17 @@
     }
 </style>
 
-<div class="d-flex align-items-center justify-content-between mb-3">
-    <h2 class="mb-0">Proxmox – Clusters</h2>
-    <span class="text-muted">@clusterCount total (single-cluster mode)</span>
-</div>
+<div class="proxmox-settings infrastructure-settings">
+<header class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+    <div>
+        <h1 class="mb-1">Proxmox clusters</h1>
+        <p class="settings-subtitle mb-0">Manage cluster connections, authentication, hosts, and storage selections.</p>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+        <a asp-controller="StorageMaintenance" asp-action="Index" class="btn btn-sm btn-outline-secondary">Review stale storage &amp; moved replicas</a>
+        <span class="settings-context">@clusterCount configured · Single-cluster mode</span>
+    </div>
+</header>
 
 @if (!string.IsNullOrWhiteSpace(Model.Message))
 {
@@ -78,7 +117,7 @@
 
     <li class="nav-item @(hasSelection ? "" : "d-none")" role="presentation" id="nav-edit-hosts">
         <button class="nav-link" id="tab-edit" data-bs-toggle="tab" data-bs-target="#pane-edit" type="button" role="tab">
-            Edit & Hosts
+            Edit &amp; Hosts
         </button>
     </li>
     <li class="nav-item @(hasSelection ? "" : "d-none")" role="presentation" id="nav-storage">
@@ -91,44 +130,54 @@
 <div class="tab-content pt-3">
     <!-- TAB 1: Clusters (list + add/wizard) -->
     <div class="tab-pane fade show active" id="pane-clusters" role="tabpanel" aria-labelledby="tab-clusters">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <div class="text-muted small">
-                Define your Proxmox cluster here.
-            </div>
+        <section class="card cluster-inventory settings-inventory mb-3" aria-labelledby="clusterInventoryTitle">
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-3">
             <div>
-                @if (allowAddCluster)
+                <h2 id="clusterInventoryTitle" class="h5 mb-1">Cluster connections</h2>
+                <p class="cluster-detail small mb-0">Select a row to manage its connection, hosts and backup storage.</p>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+                @if (allowAddCluster && canManageInfrastructure)
                 {
                     <button type="button"
-                            class="btn btn-success btn-sm"
+                            class="btn btn-primary btn-sm"
                             data-bs-toggle="modal"
                             data-bs-target="#clusterWizardModal">
                         Discover &amp; Add Cluster
                     </button>
-                    <a href="#" class="btn btn-outline-secondary btn-sm ms-2"
+                    <a href="#" class="btn btn-outline-secondary btn-sm"
                        data-bs-toggle="collapse" data-bs-target="#manualClusterCollapse">
                         Manual Add
                     </a>
                 }
-                else
+                else if (!allowAddCluster)
                 {
                     <button class="btn btn-secondary btn-sm" disabled>
-                        Cluster already configured
+                        Cluster configured
                     </button>
                 }
             </div>
         </div>
 
         <div class="table-responsive">
-            <table class="table table-hover align-middle" id="clusterTable">
-                <thead class="table-light">
+            <table class="table align-middle mb-0" id="clusterTable">
+                <thead>
                     <tr>
-                        <th>Name</th>
-                        <th>Status</th>
-                        <th>Last Checked</th>
-                        <th class="text-end">Actions</th>
+                        <th scope="col">Name</th>
+                        <th scope="col">Status</th>
+                        <th scope="col">Hosts</th>
+                        <th scope="col">Authentication</th>
+                        <th scope="col">Last Checked</th>
                     </tr>
                 </thead>
                 <tbody>
+                    @if (clusterCount == 0)
+                    {
+                        <tr><td colspan="5" class="settings-empty">
+                            <strong class="d-block mb-1">No cluster configured</strong>
+                            <span class="cluster-detail">Discover your Proxmox cluster to get started, or use Manual Add.</span>
+                        </td></tr>
+                    }
                     @foreach (var c in Model.Clusters ?? Enumerable.Empty<ProxmoxCluster>())
                     {
                         var hasRow = statusMap.TryGetValue(c.Id, out var st);
@@ -136,24 +185,27 @@
                         var badge =
                         status.Equals("working", StringComparison.OrdinalIgnoreCase) ? "success" :
                         status.Equals("configured", StringComparison.OrdinalIgnoreCase) ? "info" :
+                        status.Equals("error", StringComparison.OrdinalIgnoreCase) ? "danger" :
                         "secondary";
 
                         var editUrl = Url.Action("ProxmoxHub", "Settings", new { selectedId = c.Id, tab = "edit" }) + "#pane-edit";
-                        var storageUrl = Url.Action("ProxmoxHub", "Settings", new { selectedId = c.Id, tab = "storage" }) + "#pane-storage";
                         DateTime? lastChecked = hasRow ? st!.LastCheckedUtc : (DateTime?)null;
                         <tr class="cluster-row"
-                            data-selected-id="@c.Id"
-                            data-edit-url="@editUrl"
-                            data-storage-url="@storageUrl">
+                            data-edit-url="@editUrl">
                             <td>
-                                <div class="fw-semibold">@c.Name</div>
-                                <div class="small text-muted">ID: @c.Id</div>
-                                <div class="small">
-                                    <a href="@storageUrl" class="link-secondary row-storage-link">Storage</a>
-                                </div>
+                                <a class="cluster-name text-reset text-decoration-none" href="@editUrl">@c.Name</a>
+                                <div class="small cluster-detail">ID: @c.Id</div>
                             </td>
-                            <td><span class="badge bg-@badge text-uppercase">@status</span></td>
                             <td>
+                                <span class="cluster-health" data-status="@badge">@status</span>
+                                @if (hasRow)
+                                {
+                                    <small class="cluster-detail d-block mt-1">@(st!.HasQuorum ? "Quorum available" : "Quorum not confirmed")</small>
+                                }
+                            </td>
+                            <td class="text-nowrap">@(c.Hosts?.Count() ?? 0)</td>
+                            <td><span class="cluster-auth">@(c.UseApiToken ? "API token" : "Password")</span></td>
+                            <td class="text-nowrap">
                                 @if (lastChecked.HasValue)
                                 {
                                     @lastChecked.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
@@ -163,50 +215,36 @@
                                     <span class="text-muted">—</span>
                                 }
                             </td>
-                            <td class="text-end">
-                                <div class="btn-group">
-                                    <form asp-controller="Settings" asp-action="AuthenticateCluster" method="post" class="d-inline">
-                                        @Html.AntiForgeryToken()
-                                        <input type="hidden" name="id" value="@c.Id" />
-                                        <button type="submit" class="btn btn-outline-primary btn-sm">Authenticate</button>
-                                    </form>
-
-                                    <form asp-controller="Settings" asp-action="DeleteCluster" method="post" class="d-inline"
-                                          onsubmit="return confirm('Delete cluster “@c.Name”?');">
-                                        @Html.AntiForgeryToken()
-                                        <input type="hidden" name="id" value="@c.Id" />
-                                        <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
-                                    </form>
-                                </div>
-                            </td>
                         </tr>
                     }
                 </tbody>
             </table>
         </div>
 
+        </section>
+
         <!-- Manual fallback form (hidden by default) -->
         <div id="manualClusterCollapse" class="collapse mt-4">
             <div class="card">
                 <div class="card-header">Manual Cluster Definition</div>
                 <div class="card-body">
-                    <form asp-controller="Settings" asp-action="AddCluster" method="post" class="row g-3">
+                    <form asp-controller="Settings" asp-action="AddCluster" method="post" class="row g-3 form-content-width">
                         @Html.AntiForgeryToken()
                         <div class="col-md-4">
                             <label for="Name" class="form-label">Cluster Name</label>
-                            <input type="text" name="Name" id="Name" class="form-control" required maxlength="64" />
+                            <input type="text" name="Name" id="Name" class="form-control field-md" required maxlength="64" />
                         </div>
                         <div class="col-md-4">
                             <label for="Username" class="form-label">API Username</label>
-                            <input type="text" name="Username" id="Username" class="form-control" placeholder="root@pam" required />
+                            <input type="text" name="Username" id="Username" class="form-control field-md" placeholder="root@pam" required />
                         </div>
                         <div class="col-md-4">
                             <label for="Password" class="form-label">API Password</label>
-                            <input type="password" name="Password" id="Password" class="form-control" autocomplete="new-password" required />
+                            <input type="password" name="Password" id="Password" class="form-control field-md" autocomplete="new-password" required />
                         </div>
                         @* Defaults for tokens are applied server-side on create *@
                         <div class="col-12">
-                            <button type="submit" class="btn btn-success">Add Cluster (Manual)</button>
+                            <button type="submit" class="btn btn-primary" disabled="@(!canManageInfrastructure)">Add cluster (manual)</button>
                         </div>
                     </form>
                 </div>
@@ -214,7 +252,7 @@
         </div>
     </div>
 
-    <!-- TAB 2: Edit & Hosts -->
+    <!-- TAB 2: Edit &amp; Hosts -->
     <div class="tab-pane fade" id="pane-edit" role="tabpanel" aria-labelledby="tab-edit">
         @if (!(Model.SelectedCluster is ProxmoxCluster m))
         {
@@ -222,35 +260,43 @@
         }
         else
         {
+            var attemptedTokenId = TempData["AttemptedApiTokenClusterId"] is int attemptedClusterId && attemptedClusterId == m.Id
+                ? TempData["AttemptedApiTokenId"] as string : null;
+            var showTokenOptions = m.UseApiToken || attemptedTokenId != null;
             <div class="row g-4">
                 <div class="col-lg-6">
                     <div class="card mb-3">
-                        <div class="card-header">Cluster Settings — @m.Name</div>
+                        <div class="card-header">Cluster connection <span class="cluster-detail fw-normal">· @m.Name</span></div>
                         <div class="card-body">
-                            <form asp-action="EditCluster" asp-controller="Settings" method="post">
+                            <form asp-action="EditCluster" asp-controller="Settings" method="post" class="form-content-width">
                                 @Html.AntiForgeryToken()
                                 <input type="hidden" name="Id" value="@m.Id" />
 
                                 <div class="mb-3">
                                     <label class="form-label">Cluster Name</label>
-                                    <input name="Name" class="form-control" value="@m.Name" maxlength="64" />
+                                    <input name="Name" class="form-control field-md" value="@m.Name" maxlength="64" />
                                 </div>
 
                                 <div class="mb-3">
                                     <label class="form-label">API Username</label>
-                                    <input name="Username" class="form-control" value="@m.Username" placeholder="root@pam" />
+                                    <input name="Username" class="form-control field-md" value="@m.Username" placeholder="root@pam" />
                                 </div>
 
                                 <div class="mb-3">
                                     <label class="form-label">API Password</label>
-                                    <input name="PasswordHash" type="password" class="form-control" autocomplete="new-password" placeholder="••••••••" />
+                                    <input name="PasswordHash" type="password" class="form-control field-md" autocomplete="new-password" placeholder="••••••••" />
                                     <div class="form-text">Leave blank to keep the current password.</div>
                                 </div>
 
                                 <div class="d-flex gap-2">
-                                    <button type="submit" class="btn btn-primary">Save</button>
-                                    <a asp-action="ProxmoxHub" asp-controller="Settings" class="btn btn-secondary">Cancel</a>
+                                    <button type="submit" class="btn btn-primary" disabled="@(!canManageInfrastructure)">Save</button>
+                                    <a asp-action="ProxmoxHub" asp-controller="Settings" class="btn btn-outline-secondary">Cancel</a>
                                 </div>
+                            </form>
+                            <form asp-controller="Settings" asp-action="AuthenticateCluster" method="post" class="settings-save-bar mt-3">
+                                @Html.AntiForgeryToken()
+                                <input type="hidden" name="id" value="@m.Id" />
+                                <button type="submit" class="btn btn-outline-primary btn-sm" disabled="@(!canManageInfrastructure)">Authenticate</button>
                             </form>
                         </div>
                     </div>
@@ -258,14 +304,25 @@
                     @* --- NEW: Authentication Options --- *@
                     <div class="card">
                         <div class="card-header d-flex justify-content-between align-items-center">
-                            <span>Authentication Options</span>
+                            <span>Authentication</span>
                             @if (m.UseApiToken && m.ApiTokenExpiresUtc is DateTime dtExp)
                             {
                                 <small class="text-muted">Expires: @dtExp.ToUniversalTime().ToString("u")</small>
                             }
                         </div>
                         <div class="card-body">
-                            <form asp-action="EditClusterAuth" asp-controller="Settings" method="post" id="authOptionsForm">
+                            <div class="border rounded p-3 mb-3" id="apiTokenPolicyBox"
+                                 data-url="@Url.Action("ApiTokenPolicy", "Settings", new { clusterId = m.Id })">
+                                <div class="fw-semibold mb-2">Datacenter API token policy</div>
+                                <div class="small text-muted" id="apiTokenPolicyStatus" role="status">Policy not checked yet.</div>
+                                <dl class="row small mb-0" id="apiTokenPolicyDetails" hidden></dl>
+                                <div class="alert alert-warning small mt-2 mb-0" id="apiTokenPolicyWarning" role="status" hidden></div>
+                                @if (canManageInfrastructure)
+                                {
+                                    <button class="btn btn-sm btn-outline-secondary mt-2" id="apiTokenPolicyCheck" type="button">Check now</button>
+                                }
+                            </div>
+                            <form asp-action="EditClusterAuth" asp-controller="Settings" method="post" id="authOptionsForm" data-dirty-guard class="form-content-width">
                                 @Html.AntiForgeryToken()
                                 <input type="hidden" name="Id" value="@m.Id" />
 
@@ -275,43 +332,51 @@
                                            id="UseApiToken"
                                            name="UseApiToken"
                                            value="true"
-                                           @(m.UseApiToken ? "checked" : "") />
-                                    <label class="form-check-label" for="UseApiToken">Use API tokens (no CSRF)</label>
+                                           @(showTokenOptions ? "checked" : "") />
+                                    <label class="form-check-label" for="UseApiToken">Use API tokens</label>
                                 </div>
                                 <!-- Hidden false MUST come AFTER the checkbox so uncheck -> false posts -->
                                 <input type="hidden" name="UseApiToken" value="false" />
 
-                                <div id="tokenOptions" style="display:@(m.UseApiToken ? "block" : "none")">
+                                <div id="tokenOptions" style="display:@(showTokenOptions ? "block" : "none")">
                                     <div class="mb-3">
                                         <label class="form-label">Token Id</label>
-                                        <input class="form-control"
+                                        <input class="form-control field-md"
                                                name="ApiTokenId"
-                                               value="@m.ApiTokenId"
+                                               value="@(attemptedTokenId ?? m.ApiTokenId)"
                                                placeholder="user@realm!bareprox"
-                                               @(m.UseApiToken ? "" : "disabled") />
+                                               @(showTokenOptions ? "" : "disabled") />
                                     </div>
 
+                                    <div class="mb-3">
+                                        <label class="form-label" for="ApiTokenSecret">Token secret (optional import)</label>
+                                        <input class="form-control field-md" type="password" id="ApiTokenSecret" name="ApiTokenSecret"
+                                               autocomplete="new-password" placeholder="Leave blank for managed renewal"
+                                               @(showTokenOptions ? "" : "disabled") />
+                                        <div class="form-text">For a privilege-separated token, create it in Proxmox, assign the required ACLs, and enter its ID and secret. Existing credentials are retained until verification succeeds. Managed rotations may change the token ID; legacy/custom tokens are retained for manual review.</div>
+                                    </div>
                                     <div class="row">
                                         <div class="col-md-5 mb-3">
-                                            <label class="form-label">Lifetime (days)</label>
-                                            <input class="form-control"
+                                            <label class="form-label">Requested lifetime (days)</label>
+                                            <div class="form-text">The live policy limits actual lifetime and renewal margin.</div>
+                                            <input class="form-control field-xs"
                                                    type="number" min="1" max="3650"
                                                    id="ApiTokenLifetimeDays" name="ApiTokenLifetimeDays"
                                                    value="@(m.ApiTokenLifetimeDays ?? 180)"
-                                                   @(m.UseApiToken ? "" : "disabled") />
+                                                   @(showTokenOptions ? "" : "disabled") />
                                         </div>
                                         <div class="col-md-5 mb-3">
                                             <label class="form-label">Renew before (minutes)</label>
-                                            <input class="form-control"
+                                            <input class="form-control field-xs"
                                                    type="number" min="1"
                                                    id="ApiTokenRenewBeforeMinutes" name="ApiTokenRenewBeforeMinutes"
                                                    value="@(m.ApiTokenRenewBeforeMinutes <= 0 ? 1440 : m.ApiTokenRenewBeforeMinutes)"
-                                                   @(m.UseApiToken ? "" : "disabled") />
+                                                   @(showTokenOptions ? "" : "disabled") />
                                         </div>
                                         <div class="col-md-2 mb-3 d-flex align-items-end">
                                             <button class="btn btn-outline-secondary w-100"
                                                     name="action" value="RotateTokenNow"
-                                                    @(m.UseApiToken ? "" : "disabled")>
+                                                    disabled="@(!canManageInfrastructure || !m.UseApiToken)">
                                                 Rotate now
                                             </button>
                                         </div>
@@ -319,7 +384,7 @@
                                 </div>
 
                                 <div class="mt-3">
-                                    <button class="btn btn-primary" type="submit">Save</button>
+                                    <button class="btn btn-primary" type="submit" disabled="@(!canManageInfrastructure)">Save</button>
                                 </div>
                             </form>
                         </div>
@@ -331,17 +396,17 @@
                 <div class="col-lg-6">
                     <div class="card">
                         <div class="card-header">
-                            Hosts in “@m.Name”
+                            Cluster hosts
                             <span class="text-muted">(@(m.Hosts?.Count() ?? 0))</span>
                         </div>
                         <div class="card-body">
                             <div class="table-responsive">
-                                <table class="table table-sm align-middle">
-                                    <thead class="table-light">
+                                <table class="table hosts-table align-middle">
+                                    <thead>
                                         <tr>
-                                            <th>Management IP / FQDN</th>
-                                            <th>Proxmox Hostname</th>
-                                            <th class="text-end">Actions</th>
+                                            <th scope="col">Management IP / FQDN</th>
+                                            <th scope="col">Proxmox Hostname</th>
+                                            <th scope="col" class="text-end">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -355,7 +420,14 @@
                                                           onsubmit="return confirm('Remove host @h.Hostname?');">
                                                         @Html.AntiForgeryToken()
                                                         <input type="hidden" name="id" value="@h.Id" />
-                                                        <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+                                                        @{
+                                                            var hostDeleteReason = Model.HostDeletionBlockReasons.GetValueOrDefault(h.Id) ??
+                                                                (!canManageInfrastructure ? "You do not have permission to delete this host." : null);
+                                                        }
+                                                        <span class="d-inline-block" title="@hostDeleteReason" tabindex="@(hostDeleteReason != null ? "0" : null)"
+                                                              aria-label="@(hostDeleteReason != null ? "Delete host: " + hostDeleteReason : null)">
+                                                            <button type="submit" class="btn btn-outline-danger btn-sm @(hostDeleteReason != null ? "pe-none" : "")" disabled="@(hostDeleteReason != null)">Delete</button>
+                                                        </span>
                                                     </form>
                                                 </td>
                                             </tr>
@@ -364,22 +436,39 @@
                                 </table>
                             </div>
                             <hr />
-                            <form asp-action="AddHost" asp-controller="Settings" method="post" class="row g-3">
+                            <form asp-action="AddHost" asp-controller="Settings" method="post" class="row g-3 form-content-width">
                                 @Html.AntiForgeryToken()
                                 <input type="hidden" name="clusterId" value="@m.Id" />
                                 <div class="col-md-6">
                                     <label class="form-label">Management IP / FQDN</label>
-                                    <input type="text" name="hostAddress" class="form-control" required />
+                                    <input type="text" name="hostAddress" class="form-control field-md" required />
                                 </div>
                                 <div class="col-md-6">
                                     <label class="form-label">Hostname in Proxmox</label>
-                                    <input type="text" name="hostname" class="form-control" required />
+                                    <input type="text" name="hostname" class="form-control field-md" required />
                                 </div>
                                 <div class="col-12">
-                                    <button type="submit" class="btn btn-success">Add Host</button>
+                                    <button type="submit" class="btn btn-primary" disabled="@(!canManageInfrastructure)">Add host</button>
                                 </div>
                             </form>
                         </div>
+                    </div>
+                </div>
+                <div class="col-12">
+                    <div class="settings-save-bar d-flex flex-wrap justify-content-end align-items-center gap-3">
+                        @{
+                            var deleteReason = Model.ClusterDeletionBlockReason ??
+                                (!canManageInfrastructure ? "You do not have permission to delete this cluster." : null);
+                        }
+                        <form asp-controller="Settings" asp-action="DeleteCluster" method="post"
+                              data-cluster-name="@m.Name" onsubmit="return confirm('Delete cluster “' + this.dataset.clusterName + '”?');">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="id" value="@m.Id" />
+                            <span class="d-inline-block" title="@deleteReason" tabindex="@(deleteReason != null ? "0" : null)"
+                                  aria-label="@(deleteReason != null ? "Delete cluster: " + deleteReason : null)">
+                                <button type="submit" class="btn btn-outline-danger btn-sm @(deleteReason != null ? "pe-none" : "")" disabled="@(deleteReason != null)">Delete cluster</button>
+                            </span>
+                        </form>
                     </div>
                 </div>
             </div>
@@ -395,41 +484,42 @@
         else
         {
             var sv = Model.StorageView;
-            <form asp-controller="Settings" asp-action="SaveSelectedStorage" method="post">
+            <form asp-controller="Settings" asp-action="SaveSelectedStorage" method="post" data-dirty-guard>
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="ClusterId" value="@sv!.ClusterId" />
 
-                <div class="card mb-3">
-                    <div class="card-body">
-                        <div class="row g-2 align-items-end">
-                            <div class="col-md-6">
-                                <label class="form-label">Search</label>
-                                <input id="storageSearch" type="text" class="form-control" placeholder="Filter by storage/path/node..." />
-                            </div>
-                            <div class="col-md-6 text-end">
-                                <button class="btn btn-outline-secondary btn-sm" type="button" id="clearSearch">Clear</button>
-                            </div>
+                <div class="card">
+                    <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+                        <div>
+                            <h2 class="h5 mb-1">Select storage</h2>
+                            <p class="cluster-detail small mb-0">Choose backup storage for @Model.SelectedCluster!.Name.</p>
                         </div>
-                        <div class="mt-2 small text-muted">
-                            <span id="selectedCount">0</span> selected
+                        <div class="d-flex flex-wrap gap-2">
+                            <button class="btn btn-sm btn-outline-primary" type="button" id="selectAllVisible" disabled="@(!canManageInfrastructure)">Select all (visible)</button>
+                            <button class="btn btn-sm btn-outline-secondary" type="button" id="clearAll" disabled="@(!canManageInfrastructure)">Clear all</button>
                         </div>
                     </div>
-                </div>
+                    <div class="card-body">
+                        <div class="row g-2 align-items-end mb-3">
+                            <div class="col-md-8">
+                                <label class="form-label" for="storageSearch">Search storage</label>
+                                <div class="d-flex align-items-center gap-2 flex-wrap">
+                                    <input id="storageSearch" data-dirty-ignore type="search" class="form-control field-md" placeholder="Filter by storage/path/node..." />
+                                    <button class="btn btn-outline-secondary btn-sm" type="button" id="clearSearch">Clear</button>
+                                </div>
+                                <div class="form-text"><span id="selectedCount">0</span> selected</div>
+                            </div>
+                        </div>
 
-                <div class="d-flex gap-2 mb-2">
-                    <button class="btn btn-sm btn-outline-primary" type="button" id="selectAllVisible">Select all (visible)</button>
-                    <button class="btn btn-sm btn-outline-secondary" type="button" id="clearAll">Clear all</button>
-                </div>
-
-                <div class="table-responsive">
-                    <table class="table table-striped align-middle" id="storageTable">
-                        <thead class="table-light">
+                        <div class="table-responsive border rounded">
+                    <table class="table align-middle mb-0 settings-selection-table" id="storageTable">
+                        <thead>
                             <tr>
-                                <th style="width:6%">Select</th>
-                                <th style="width:24%">Storage</th>
-                                <th style="width:10%">Type</th>
-                                <th>Remote Mount Path</th>
-                                <th style="width:16%">Node</th>
+                                <th scope="col" style="width:6%">Select</th>
+                                <th scope="col" style="width:24%">Storage</th>
+                                <th scope="col" style="width:10%">Type</th>
+                                <th scope="col">Remote Mount Path</th>
+                                <th scope="col" style="width:16%">Node</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -437,19 +527,31 @@
                             {
                                 var s = sv.StorageList[i];
                                 var isNfs = string.Equals(s.Type, "nfs", StringComparison.OrdinalIgnoreCase);
+                                var locked = s.IsSelected && sv.LockedStorageIds.Contains(s.Id);
                                 <tr data-storage="@s.Storage.ToLowerInvariant()"
                                     data-type="@s.Type.ToLowerInvariant()"
                                     data-path="@s.Path.ToLowerInvariant()"
                                     data-node="@s.Node.ToLowerInvariant()">
                                     <td>
+                                        @if (locked)
+                                        {
+                                            <input type="hidden" name="SelectedStorageIds" value="@s.Id" />
+                                        }
                                         <input type="checkbox"
                                                name="SelectedStorageIds"
                                                value="@s.Id"
-                                               class="selBox"
+                                               class="selBox form-check-input"
+                                               aria-label="Select storage @s.Storage on @s.Node"
+                                               disabled="@(locked || !canManageInfrastructure)"
                                                @(s.IsSelected ? "checked" : "") />
                                     </td>
-                                    <td class="fw-semibold">@s.Storage</td>
-                                    <td><span class="badge bg-@(isNfs ? "info" : "secondary") text-uppercase">@s.Type</span></td>
+                                    <td class="fw-semibold">@s.Storage
+                                        @if (locked)
+                                        {
+                                            <div class="small text-muted fw-normal">Used by migration or backups</div>
+                                        }
+                                    </td>
+                                    <td><span class="storage-type text-uppercase">@s.Type</span></td>
                                     <td><code>@s.Path</code></td>
                                     <td>@s.Node</td>
                                 </tr>
@@ -458,8 +560,10 @@
                     </table>
                 </div>
 
-                <div class="d-flex justify-content-end mt-3">
-                    <button type="submit" class="btn btn-success">Save Selected</button>
+                <div class="settings-save-bar d-flex justify-content-end mt-3">
+                    <button type="submit" class="btn btn-primary" disabled="@(!canManageInfrastructure)">Save selected storage</button>
+                </div>
+                    </div>
                 </div>
             </form>
         }
@@ -467,6 +571,7 @@
 </div>
 
 @* ========== Cluster Discovery Wizard Modal ========== *@
+<div id="clusterDiscoveryAntiforgery" hidden>@Html.AntiForgeryToken()</div>
 <div class="modal fade" id="clusterWizardModal" tabindex="-1" aria-labelledby="clusterWizardLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
@@ -484,15 +589,15 @@
                     <div class="row g-3">
                         <div class="col-md-4">
                             <label class="form-label">Seed host (IP / FQDN)</label>
-                            <input type="text" class="form-control" id="wizSeedHost" placeholder="10.x.x.x or proxnode1.local" required />
+                            <input type="text" class="form-control field-md" id="wizSeedHost" placeholder="10.x.x.x or proxnode1.local" required />
                         </div>
                         <div class="col-md-4">
                             <label class="form-label">SSH / API Username</label>
-                            <input type="text" class="form-control" id="wizUsername" value="root@pam" required />
+                            <input type="text" class="form-control field-md" id="wizUsername" value="root@pam" required />
                         </div>
                         <div class="col-md-4">
                             <label class="form-label">Password</label>
-                            <input type="password" class="form-control" id="wizPassword" autocomplete="new-password" required />
+                            <input type="password" class="form-control field-md" id="wizPassword" autocomplete="new-password" required />
                         </div>
                     </div>
                 </div>
@@ -509,21 +614,21 @@
                 <div class="wizard-step" id="wizard-step-3">
                     <div class="mb-3">
                         <label class="form-label">Cluster Name</label>
-                        <input type="text" class="form-control" id="wizClusterName" readonly />
+                        <input type="text" class="form-control field-md" id="wizClusterName" readonly />
                         <div class="form-text">
                             Detected from Proxmox. You can adjust later under “Edit &amp; Hosts” if needed.
                         </div>
                     </div>
 
                     <div class="table-responsive mb-2">
-                        <table class="table table-sm align-middle">
-                            <thead class="table-light">
+                        <table class="table hosts-table align-middle">
+                            <thead>
                                 <tr>
-                                    <th>Use</th>
-                                    <th>Nodes</th>
-                                    <th>IP Address</th>
-                                    <th>Fqdn (Clear to use IP)</th>
-                                    <th>API OK</th>
+                                    <th scope="col">Use</th>
+                                    <th scope="col">Nodes</th>
+                                    <th scope="col">IP Address</th>
+                                    <th scope="col">Fqdn (Clear to use IP)</th>
+                                    <th scope="col">API OK</th>
                                 </tr>
                             </thead>
                             <tbody id="wizNodesBody">
@@ -541,10 +646,12 @@
             <div class="modal-footer">
                 <button type="button" id="wizPrev" class="btn btn-outline-secondary d-none">Back</button>
                 <button type="button" id="wizNext" class="btn btn-primary">Next</button>
-                <button type="button" id="wizSave" class="btn btn-success d-none">Save Cluster</button>
+                <button type="button" id="wizSave" class="btn btn-primary d-none" disabled="@(!canManageInfrastructure)">Save cluster</button>
             </div>
         </div>
     </div>
+</div>
+
 </div>
 
 @section Scripts {
@@ -559,6 +666,89 @@
 
             const hasSelection = @hasSelection.ToString().ToLower();
 
+            // Fetch policy only when the authentication tab is opened. A
+            // passive check may use a fresh ticket, but must never log in.
+            const policyBox = document.getElementById('apiTokenPolicyBox');
+            if (policyBox) {
+                const status = document.getElementById('apiTokenPolicyStatus');
+                const details = document.getElementById('apiTokenPolicyDetails');
+                const warning = document.getElementById('apiTokenPolicyWarning');
+                const check = document.getElementById('apiTokenPolicyCheck');
+                let started = false, loading = false;
+                const yesNo = value => value ? 'Yes' : 'No';
+                function addDetail(label, value) {
+                    const dt = document.createElement('dt'), dd = document.createElement('dd');
+                    dt.className = 'col-sm-8'; dd.className = 'col-sm-4';
+                    dt.textContent = label; dd.textContent = value;
+                    details.append(dt, dd);
+                }
+                async function loadPolicy(checkNow = false) {
+                    if (loading) return;
+                    started = loading = true;
+                    if (check) check.disabled = true;
+                    status.textContent = 'Loading Proxmox token policy…';
+                    details.hidden = warning.hidden = true;
+                    details.replaceChildren();
+                    try {
+                        const url = new URL(policyBox.dataset.url, window.location.href);
+                        if (checkNow) url.searchParams.set('checkNow', 'true');
+                        const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+                        if (!response.ok) throw new Error('Policy lookup failed.');
+                        const data = await response.json();
+                        const policy = data.policy;
+                        status.textContent = policy ? (policy.configured ? 'Live Proxmox policy' :
+                            'No configured policy reported (including older Proxmox versions).') : 'Policy not checked yet.';
+                        if (policy) {
+                            addDetail('Require expiration date', yesNo(policy.requireExpiry));
+                            addDetail('Maximum lifetime', policy.maxLifetimeSeconds == null ? 'No limit' :
+                                Number((policy.maxLifetimeSeconds / 86400).toFixed(2)) + ' days');
+                            addDetail('Default to max. lifetime', yesNo(policy.defaultToMaxLifetime));
+                            addDetail('Disallow extending expiration', yesNo(policy.disallowExpiryExtension));
+                            addDetail('Allow extension on regeneration', yesNo(policy.allowExtensionOnRegenerate));
+                            addDetail('Require privilege separation', yesNo(policy.requirePrivilegeSeparation));
+                            if (typeof data.privilegeSeparated === 'boolean') {
+                                addDetail('Current token privilege separation', yesNo(data.privilegeSeparated));
+                                addDetail('Actual expiration (UTC)', data.actualExpiryUtc ?
+                                    new Date(data.actualExpiryUtc).toISOString().replace('T', ' ').slice(0, 19) + 'Z' : 'None');
+                            }
+                            details.hidden = false;
+                        }
+                        if (data.warning && data.warning !== 'Policy not checked yet.') {
+                            warning.textContent = data.warning;
+                            warning.hidden = false;
+                        }
+                    } catch (_) {
+                        status.textContent = 'Policy not checked yet.';
+                        warning.textContent = 'The live Proxmox API token policy could not be verified.';
+                        warning.hidden = false;
+                    } finally {
+                        loading = false;
+                        if (check) check.disabled = false;
+                    }
+                }
+                check?.addEventListener('click', () => void loadPolicy(true));
+                document.getElementById('tab-edit')?.addEventListener('shown.bs.tab', () => {
+                    if (!started) void loadPolicy();
+                });
+            }
+
+            // Storage discovery is deferred until the Storage tab is requested.
+            const storageLoaded = @(Model.StorageView != null ? "true" : "false");
+            function openStorage() {
+                if (storageLoaded) return;
+                const url = new URL(window.location.href);
+                url.searchParams.set('tab', 'storage');
+                url.hash = '';
+                window.location.assign(url);
+            }
+            if (hasSelection && !storageLoaded) {
+                document.getElementById('tab-storage')?.addEventListener('click', event => {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
+                    openStorage();
+                });
+            }
+
             if (hasSelection) {
                 document.getElementById('nav-edit-hosts')?.classList.remove('d-none');
                 document.getElementById('nav-storage')?.classList.remove('d-none');
@@ -566,13 +756,16 @@
                 if (tab === 'edit') showTab('#tab-edit');
                 if (tab === 'storage') showTab('#tab-storage');
                 if (location.hash === '#pane-edit') showTab('#tab-edit');
-                if (location.hash === '#pane-storage') showTab('#tab-storage');
+                if (location.hash === '#pane-storage') {
+                    if (storageLoaded) showTab('#tab-storage');
+                    else openStorage();
+                }
             }
 
             // Cluster row click => open Edit tab for that cluster
             document.querySelectorAll('#clusterTable tbody tr.cluster-row').forEach(tr => {
                 tr.addEventListener('click', function (e) {
-                    if (e.target.closest('form') || e.target.closest('.btn') || e.target.closest('a.row-storage-link')) return;
+                    if (e.target.closest('form') || e.target.closest('.btn') || e.target.closest('a')) return;
                     const url = this.getAttribute('data-edit-url');
                     if (url) window.location = url;
                 });
@@ -609,14 +802,16 @@
                     tb.querySelectorAll('tbody tr').forEach(tr => {
                         if (tr.style.display !== 'none') {
                             const cb = tr.querySelector('input.selBox');
-                            if (cb) cb.checked = true;
+                            if (cb && !cb.disabled) cb.checked = true;
                         }
                     });
+                    window.BareProxDirtyGuard?.mark(tb);
                     updateSelectedCount();
                 }
 
                 function clearAll() {
-                    tb.querySelectorAll('tbody input.selBox').forEach(cb => cb.checked = false);
+                    tb.querySelectorAll('tbody input.selBox:not(:disabled)').forEach(cb => cb.checked = false);
+                    window.BareProxDirtyGuard?.mark(tb);
                     updateSelectedCount();
                 }
 
@@ -644,6 +839,8 @@
 
                 function toggle() {
                     tokenOptions.style.display = useSwitch.checked ? 'block' : 'none';
+                    for (const field of tokenOptions.querySelectorAll('input'))
+                        field.disabled = !useSwitch.checked;
                 }
                 function clampRenewBefore() {
                     const days = parseInt(lifeDays.value || '180', 10);
@@ -814,7 +1011,7 @@
                 try {
                     const resp = await fetch(startUrl, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': document.querySelector('#clusterDiscoveryAntiforgery input').value },
                         body: JSON.stringify({
                             seedHost: seedHost.value,
                             username: username.value,
@@ -885,7 +1082,7 @@
                 try {
                     const resp = await fetch('@Url.Action("CreateClusterFromDiscovery", "Settings")', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'RequestVerificationToken': document.querySelector('#clusterDiscoveryAntiforgery input').value },
                         body: JSON.stringify({
                             clusterName: clusterName,
                             username: username.value,

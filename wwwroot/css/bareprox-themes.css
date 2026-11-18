@@ -1,0 +1,1476 @@
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/*
+ * Shared colors and component styles for the resolved BareProx theme.
+ */
+
+/* Unified 14px-root typography scale for both app themes. */
+:root {
+    --fs-xs: .857rem;   /* 12px: small badges and table headings */
+    --fs-sm: .929rem;   /* 13px: help text and secondary metadata */
+    --fs-md: 1rem;      /* 14px: body, fields, buttons and tables */
+    --fs-lg: 1.143rem;  /* 16px: section and modal titles */
+    --fs-xl: 1.429rem;  /* 20px: page titles */
+    --fs-2xl: 1.714rem; /* 24px: dashboard stat values */
+}
+
+
+:root[data-bareprox-theme] {
+    --app-bg: #0b1523;
+    --app-ink: #e6edf7;
+    --app-muted: #9caec6;
+    --app-side: #101c2c;
+    --app-panel: #18283b;
+    --app-line: #33465d;
+    --app-control: #112236;
+    --app-control-border: #526983;
+    --app-accent: #76baff;
+    --app-on-accent: #112236;
+    --app-checked-bg: #236db3;
+    --app-success: #9ce6c4;
+    --app-warning: #ffdb94;
+    --app-danger: #ffabb2;
+    --app-info: #9dccff;
+    --app-hover: #263d55;
+    color-scheme: dark;
+}
+
+:root[data-bareprox-theme="light"] {
+    --app-bg: #eceeeb;
+    --app-ink: #24332f;
+    --app-muted: #4a5b55;
+    --app-side: #e1e6e1;
+    --app-topbar: #e5e9e5;
+    --app-panel: #f5f6f3;
+    --app-panel-heading: #edf0ec;
+    --app-table-stripe: #f0f2ee;
+    --app-line: #cbd4cd;
+    --app-control: #edf0ec;
+    --app-control-border: #586b63;
+    --app-accent: #245573;
+    --app-on-accent: #f5f6f3;
+    --app-checked-bg: var(--app-accent);
+    --app-hover: #e5ebe6;
+    --app-selected: #dce8ec;
+    --app-success: #205c41;
+    --app-success-bg: #dcece2;
+    --app-warning: #6f4b15;
+    --app-warning-bg: #f4e9d4;
+    --app-danger: #87333d;
+    --app-danger-bg: #f2dfe1;
+    --app-info: #244f6b;
+    --app-info-bg: #dceaf1;
+    color-scheme: light;
+}
+
+[data-bareprox-theme] body {
+    --bs-body-color: var(--app-ink);
+    --bs-body-bg: var(--app-bg);
+    --bs-secondary-color: var(--app-muted);
+    --bs-secondary-bg: var(--app-side);
+    --bs-tertiary-bg: var(--app-control);
+    --bs-border-color: var(--app-line);
+    --bs-link-color: var(--app-accent);
+    color-scheme: inherit;
+}
+
+[data-bareprox-theme] .app-shell {
+    background: var(--app-bg);
+    color: var(--app-ink);
+}
+
+html[data-bareprox-theme="light"] .app-shell .app-topbar {
+    background: var(--app-topbar) !important;
+    border-color: var(--app-line) !important;
+}
+html[data-bareprox-theme="light"] .app-shell .navbar-brand { color: var(--app-ink) !important; }
+html[data-bareprox-theme="light"] .app-shell .app-topbar .nav-link { color: var(--app-muted) !important; }
+html[data-bareprox-theme="light"] .app-shell .app-topbar .nav-link:is(:hover, :focus) { color: var(--app-accent) !important; }
+html[data-bareprox-theme="light"] .app-shell .app-sidebar { border-color: var(--app-line); }
+html[data-bareprox-theme="light"] .app-shell :is(.app-sidebar-label, .app-side-foot) {
+    color: var(--app-muted);
+    border-color: var(--app-line);
+}
+html[data-bareprox-theme="light"] .app-shell .app-side-link { color: var(--app-ink); }
+html[data-bareprox-theme="light"] .app-shell :is(.app-side-link, .settings-menu .item):hover {
+    background: var(--app-hover);
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="light"] .app-shell :is(.app-side-link, .settings-menu .item).active {
+    background: var(--app-selected);
+    color: var(--app-accent);
+    box-shadow: inset 3px 0 0 var(--app-accent);
+}
+html[data-bareprox-theme="light"] .app-shell .app-side-icon { color: var(--app-accent); }
+html[data-bareprox-theme="light"] .app-shell :is(h1, h2, h3, h4, h5, h6) { color: var(--app-ink); }
+html[data-bareprox-theme="light"] .app-shell :is(.text-muted, .text-secondary, .form-text, small) { color: var(--app-muted) !important; }
+html[data-bareprox-theme="light"] .app-shell a:not(.btn):not(.nav-link):not(.app-side-link):not(.dropdown-item):not(.item) { color: var(--app-accent); }
+
+html[data-bareprox-theme="light"] .app-shell :is(.card, .modal-content, .accordion-item, .list-group-item) {
+    background: var(--app-panel);
+    color: var(--app-ink);
+    border-color: var(--app-line);
+    box-shadow: none;
+}
+html[data-bareprox-theme="light"] .app-shell :is(.card-header, .card-header.bg-dark, .accordion-button) {
+    background: var(--app-panel-heading) !important;
+    color: var(--app-ink) !important;
+    border-color: var(--app-line) !important;
+}
+html[data-bareprox-theme="light"] .app-shell :is(.bg-light, .bg-white):not(.badge) {
+    background: var(--app-panel) !important;
+    color: var(--app-ink) !important;
+}
+html[data-bareprox-theme="light"] .app-shell .text-dark:not(.badge) { color: var(--app-ink) !important; }
+
+html[data-bareprox-theme="light"] .app-shell .table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--app-ink);
+    --bs-table-border-color: var(--app-line);
+    --bs-table-striped-bg: var(--app-table-stripe);
+    --bs-table-striped-color: var(--app-ink);
+    --bs-table-hover-bg: var(--app-hover);
+    --bs-table-hover-color: var(--app-ink);
+    --bs-table-active-bg: var(--app-selected);
+    --bs-table-active-color: var(--app-ink);
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="light"] .app-shell .table thead th { color: var(--app-muted); }
+html[data-bareprox-theme="light"] .app-shell .table > :not(caption) > * > * { border-color: var(--app-line); }
+html[data-bareprox-theme="light"] .app-shell .table-light {
+    --bs-table-bg: var(--app-panel-heading);
+    --bs-table-striped-bg: var(--app-table-stripe);
+    --bs-table-striped-color: var(--app-ink);
+    --bs-table-hover-bg: var(--app-hover);
+    --bs-table-hover-color: var(--app-ink);
+    --bs-table-active-bg: var(--app-selected);
+    --bs-table-active-color: var(--app-ink);
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-table > thead > tr > th { background: var(--app-panel-heading); }
+html[data-bareprox-theme="light"] .app-shell .migration-table > tbody > tr:nth-child(even):not(.table-active, :hover) > * {
+    --bs-table-accent-bg: var(--app-table-stripe);
+}
+html[data-bareprox-theme="light"] .app-shell table.dataTable,
+html[data-bareprox-theme="light"] .app-shell table.dataTable tbody tr { color: var(--app-ink); background: var(--app-panel); }
+html[data-bareprox-theme="light"] .app-shell table.dataTable tbody tr.odd { background: var(--app-table-stripe); }
+html[data-bareprox-theme="light"] .app-shell table.dataTable thead th,
+html[data-bareprox-theme="light"] .app-shell table.dataTable tfoot th {
+    background: var(--app-panel-heading) !important;
+    color: var(--app-muted);
+}
+html[data-bareprox-theme="light"] .app-shell table.dataTable tbody tr > td[class*="sorting_"] {
+    background: transparent !important;
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="light"] .app-shell table.dataTable tbody tr:hover > td { background: var(--app-hover) !important; }
+html[data-bareprox-theme="light"] .app-shell table.dataTable tbody tr.selected > td { background: var(--app-selected) !important; }
+html[data-bareprox-theme="light"] .app-shell table.dataTable tbody tr.selected > td:first-child { box-shadow: inset 3px 0 0 var(--app-accent); }
+html[data-bareprox-theme="light"] .app-shell .dataTables_wrapper .dataTables_paginate .paginate_button:is(.current, :hover) {
+    background: var(--app-selected) !important;
+    color: var(--app-accent) !important;
+    border-color: var(--app-control-border);
+}
+html[data-bareprox-theme="light"] .app-shell .jobs-table-toolbar,
+html[data-bareprox-theme="light"] .app-shell .jobs-table thead th { background: var(--app-panel-heading) !important; }
+html[data-bareprox-theme="light"] .app-shell .jobs-table tbody tr:nth-child(even) > td { background: var(--app-table-stripe); }
+html[data-bareprox-theme="light"] .app-shell .jobs-table tbody tr:hover > td { background: var(--app-hover); }
+
+html[data-bareprox-theme="light"] .app-shell :is(.form-control, .form-select, textarea, select),
+html[data-bareprox-theme="light"] .app-shell .dataTables_wrapper input {
+    background-color: var(--app-control);
+    color: var(--app-ink);
+    border-color: var(--app-control-border);
+}
+html[data-bareprox-theme="light"] .app-shell .form-control::placeholder { color: var(--app-muted); }
+html[data-bareprox-theme="light"] .app-shell :is(.form-control, .form-select, textarea, select):focus,
+html[data-bareprox-theme="light"] .app-shell .dataTables_wrapper input:focus {
+    border-color: var(--app-accent) !important;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--app-accent) 20%, transparent) !important;
+}
+html[data-bareprox-theme="light"] .app-shell .btn-outline-secondary { border-color: var(--app-control-border); color: var(--app-muted); }
+html[data-bareprox-theme="light"] .app-shell .btn-outline-primary { border-color: var(--app-accent); color: var(--app-accent); }
+html[data-bareprox-theme="light"] .app-shell :is(.btn-outline-primary, .btn-outline-secondary):is(:hover, :active, .active, [aria-pressed="true"]) {
+    background: var(--app-selected);
+    border-color: var(--app-accent);
+    color: var(--app-accent);
+}
+html[data-bareprox-theme="light"] .app-shell .dropdown-menu {
+    background: var(--app-panel);
+    border-color: var(--app-line);
+    box-shadow: 0 8px 24px rgb(36 51 47 / .12);
+}
+html[data-bareprox-theme="light"] .app-shell .dropdown-item { color: var(--app-ink); }
+html[data-bareprox-theme="light"] .app-shell .dropdown-item:is(:hover, :focus) { background: var(--app-hover); color: var(--app-ink); }
+html[data-bareprox-theme="light"] .app-shell .dropdown-item:is(.active, :active) { background: var(--app-selected); color: var(--app-accent); }
+html[data-bareprox-theme="light"] .app-shell :is(#naTabs, #hubTabs) .nav-link:hover {
+    background: var(--app-hover);
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="light"] .app-shell :is(#naTabs, #hubTabs) .nav-link.active {
+    background: var(--app-selected);
+    color: var(--app-accent);
+    border-color: var(--app-line);
+    border-bottom-color: var(--app-accent);
+    box-shadow: inset 0 -2px 0 var(--app-accent);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-inventory-popover {
+    --bs-popover-header-bg: var(--app-panel-heading);
+    box-shadow: 0 8px 24px rgb(36 51 47 / .12);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-inventory-popover .popover-header { background: var(--app-panel-heading); }
+
+html[data-bareprox-theme="light"] .app-shell .migration-context span,
+html[data-bareprox-theme="light"] .app-shell .migration-state:not(.is-success, .is-danger, .is-warning, .is-active) {
+    background: var(--app-panel-heading);
+    border-color: var(--app-line);
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-state.is-success,
+html[data-bareprox-theme="light"] .app-shell .alert-success {
+    background: var(--app-success-bg);
+    color: var(--app-success);
+    border-color: var(--app-line);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-state.is-danger,
+html[data-bareprox-theme="light"] .app-shell .alert-danger {
+    background: var(--app-danger-bg);
+    color: var(--app-danger);
+    border-color: var(--app-line);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-state.is-warning,
+html[data-bareprox-theme="light"] .app-shell .alert-warning {
+    background: var(--app-warning-bg);
+    color: var(--app-warning);
+    border-color: var(--app-line);
+}
+html[data-bareprox-theme="light"] .app-shell .migration-state.is-active,
+html[data-bareprox-theme="light"] .app-shell .alert-info {
+    background: var(--app-info-bg);
+    color: var(--app-info);
+    border-color: var(--app-line);
+}
+
+/* Muted dark-mode notifications. Keep semantic distinctions without Bootstrap's
+   saturated full-width warning/info fills. Light theme retains its own palette. */
+html[data-bareprox-theme="dark"] .app-shell .alert:not(.migration-state) {
+    --bs-alert-bg: #1b2b3d;
+    --bs-alert-color: #c2d0e2;
+    --bs-alert-border-color: #364a60;
+    background-color: var(--bs-alert-bg);
+    color: var(--bs-alert-color);
+    border-color: var(--bs-alert-border-color) !important;
+    border-left-width: 3px;
+    box-shadow: none;
+    font-weight: 400;
+}
+html[data-bareprox-theme="dark"] .app-shell .alert.alert-warning {
+    --bs-alert-bg: #292b33;
+    --bs-alert-color: #dacbb5;
+    --bs-alert-border-color: #766343;
+}
+html[data-bareprox-theme="dark"] .app-shell .alert.alert-info {
+    --bs-alert-bg: #1b2d3e;
+    --bs-alert-color: #bfd3e5;
+    --bs-alert-border-color: #3e6687;
+}
+html[data-bareprox-theme="dark"] .app-shell .alert.alert-success {
+    --bs-alert-bg: #1b302e;
+    --bs-alert-color: #b8d8ce;
+    --bs-alert-border-color: #427567;
+}
+html[data-bareprox-theme="dark"] .app-shell .alert.alert-danger {
+    --bs-alert-bg: #33252e;
+    --bs-alert-color: #ebc5cc;
+    --bs-alert-border-color: #89515c;
+}
+html[data-bareprox-theme="dark"] .app-shell .alert.alert-warning.fw-semibold {
+    font-weight: 500 !important;
+}
+html[data-bareprox-theme="dark"] .app-shell .alert a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+/* Bootstrap 5.1 does not style its components from data-bs-theme. */
+.app-shell .text-primary { color: var(--app-accent) !important; }
+.app-shell .text-info { color: var(--app-info) !important; }
+.app-shell .text-success { color: var(--app-success) !important; }
+.app-shell .text-warning { color: var(--app-warning) !important; }
+.app-shell .text-danger { color: var(--app-danger) !important; }
+.app-shell .text-body { color: var(--app-ink) !important; }
+.app-shell .bg-body { background-color: var(--app-bg) !important; }
+.app-shell .bg-body-tertiary { background-color: var(--app-control) !important; }
+.app-shell .border-info { border-color: var(--app-info) !important; }
+.app-shell .border-warning { border-color: var(--app-warning) !important; }
+.app-shell .border-danger { border-color: var(--app-danger) !important; }
+
+.app-shell .badge:is(.bg-dark, .bg-light, .bg-white, .bg-secondary) { --app-badge: var(--app-muted); }
+.app-shell .badge.bg-primary { --app-badge: var(--app-accent); }
+.app-shell .badge.bg-info { --app-badge: var(--app-info); }
+.app-shell .badge.bg-success { --app-badge: var(--app-success); }
+.app-shell .badge.bg-warning { --app-badge: var(--app-warning); }
+.app-shell .badge.bg-danger { --app-badge: var(--app-danger); }
+html[data-bareprox-theme] .app-shell .badge:is(.bg-dark, .bg-light, .bg-white, .bg-secondary,
+                                              .bg-primary, .bg-info, .bg-success, .bg-warning, .bg-danger) {
+    color: var(--app-badge) !important;
+    background-color: color-mix(in srgb, var(--app-badge) 16%, var(--app-panel)) !important;
+}
+
+.app-shell .btn-primary {
+    color: var(--app-on-accent);
+    background-color: var(--app-accent);
+    border-color: var(--app-accent);
+}
+.app-shell .btn-primary:hover {
+    color: var(--app-on-accent);
+    background-color: color-mix(in srgb, var(--app-accent) 88%, var(--app-ink));
+    border-color: var(--app-accent);
+}
+.app-shell .btn-link { color: var(--app-accent); }
+.app-shell .btn-link:hover { color: var(--app-ink); }
+.app-shell .btn:focus-visible,
+.app-shell .form-check-input:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 2px;
+}
+
+.app-shell .form-check-input { background-color: var(--app-control); border-color: var(--app-control-border); }
+.app-shell .form-check-input:checked { background-color: var(--app-checked-bg); border-color: var(--app-checked-bg); }
+.app-shell .progress { background-color: var(--app-line); }
+.app-shell .btn-outline-danger { color: var(--app-danger); border-color: var(--app-danger); }
+.app-shell .btn-outline-warning { color: var(--app-warning); border-color: var(--app-warning); }
+.app-shell .btn-outline-success { color: var(--app-success); border-color: var(--app-success); }
+.app-shell .btn-outline-info { color: var(--app-info); border-color: var(--app-info); }
+.app-shell .btn-outline-danger:hover, .app-shell .btn-outline-warning:hover,
+.app-shell .btn-outline-success:hover, .app-shell .btn-outline-info:hover {
+    color: var(--app-ink);
+    background: var(--app-hover);
+}
+.app-shell pre { color: var(--app-ink); }
+.app-shell pre code { color: inherit; }
+.app-shell .card-footer,
+.app-shell .modal-header,
+.app-shell .modal-footer { border-color: var(--app-line); }
+html[data-bareprox-theme="dark"] .app-shell .btn-close { filter: invert(1) grayscale(100%); }
+html[data-bareprox-theme="dark"] .app-shell .form-select:not([multiple]):not([size]) {
+    --bs-form-select-bg-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23d6e4f2' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m2 5 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: var(--bs-form-select-bg-img);
+}
+html[data-bareprox-theme="light"] .app-shell .navbar-toggler { border-color: var(--app-control-border); }
+.app-shell .navbar-toggler-icon { filter: brightness(.25); }
+
+.app-shell .nav-tabs { border-color: var(--app-line); }
+.app-shell .nav-tabs .nav-link { color: var(--app-accent); }
+.app-shell .nav-tabs .nav-link:hover { background-color: var(--app-hover); border-color: var(--app-line); }
+.app-shell .nav-tabs .nav-link.active {
+    color: var(--app-ink);
+    background-color: var(--app-panel);
+    border-color: var(--app-line) var(--app-line) var(--app-panel);
+}
+.app-shell .nav-tabs .nav-link.disabled { color: var(--app-muted); }
+html[data-bareprox-theme="dark"] .app-shell .accordion-button::after { filter: invert(1) grayscale(100%); }
+
+.app-shell .tooltip-inner {
+    color: var(--app-ink);
+    background-color: var(--app-control);
+    border: 1px solid var(--app-line);
+}
+.app-shell .bs-tooltip-top .tooltip-arrow::before, .app-shell .bs-tooltip-auto[data-popper-placement^="top"] .tooltip-arrow::before { border-top-color: var(--app-line); }
+.app-shell .bs-tooltip-bottom .tooltip-arrow::before, .app-shell .bs-tooltip-auto[data-popper-placement^="bottom"] .tooltip-arrow::before { border-bottom-color: var(--app-line); }
+.app-shell .bs-tooltip-start .tooltip-arrow::before, .app-shell .bs-tooltip-auto[data-popper-placement^="left"] .tooltip-arrow::before { border-left-color: var(--app-line); }
+.app-shell .bs-tooltip-end .tooltip-arrow::before, .app-shell .bs-tooltip-auto[data-popper-placement^="right"] .tooltip-arrow::before { border-right-color: var(--app-line); }
+
+/* The navbar logo follows the resolved BareProx theme, including OS changes. */
+.app-shell .app-brand-logo { display:inline-flex;align-items:center;flex:0 0 auto; }
+.app-shell .app-brand-logo img { display:block;width:auto;height:32px; }
+.app-shell .app-brand-logo .app-brand-logo-light { display:none; }
+html[data-bareprox-theme="light"] .app-shell .app-brand-logo .app-brand-logo-dark { display:none; }
+html[data-bareprox-theme="light"] .app-shell .app-brand-logo .app-brand-logo-light { display:block; }
+
+/* Migration transport icons are inline currentColor SVGs, not separate images.
+   Match their circular controls to the resolved theme without changing actions. */
+html[data-bareprox-theme="light"] .app-shell .migration-transport .btn {
+    background: var(--app-panel);
+    border-color: var(--app-control-border);
+    box-shadow: none;
+}
+html[data-bareprox-theme="light"] .app-shell .migration-transport .btn:hover:not(:disabled) {
+    background: var(--app-hover);
+    border-color: currentColor;
+}
+html[data-bareprox-theme="light"] .app-shell .migration-transport .btn:active:not(:disabled),
+html[data-bareprox-theme="light"] .app-shell .migration-transport .btn[aria-pressed="true"] {
+    background: var(--app-selected);
+    box-shadow: none;
+}
+
+/* Compact accessible three-position appearance selector. */
+.app-shell .appearance-switch { border:0; padding:0; margin:0; min-width:0; }
+.app-shell .appearance-switch .form-label { float:none; width:auto; margin-bottom:.5rem; font-size:inherit; }
+.app-shell .appearance-switch-track { display:inline-flex; gap:3px; padding:4px; background:var(--app-side); border:1px solid var(--app-line); border-radius:13px; }
+.app-shell .appearance-switch-option { position:relative; margin:0; cursor:pointer; }
+.app-shell .appearance-switch-option input { position:absolute; opacity:0; width:1px; height:1px; }
+.app-shell .appearance-switch-option > span { min-width:75px; display:flex; align-items:center; justify-content:center; gap:7px; border-radius:9px; padding:9px 11px; color:var(--app-muted); font-weight:600; line-height:1.2; transition:background .15s,color .15s; }
+.app-shell .appearance-switch-option svg { width:18px; height:18px; flex-shrink:0; }
+.app-shell .appearance-switch-option input:checked + span { color:var(--app-ink); background:var(--app-panel); box-shadow:0 1px 5px rgba(0,0,0,.16); }
+.app-shell .appearance-switch-option input:focus-visible + span { outline:2px solid var(--app-accent); outline-offset:2px; }
+.app-shell .appearance-switch-option input:disabled + span { opacity:.65; cursor:wait; }
+.app-shell .appearance-switch-option:hover input:not(:disabled):not(:checked) + span { background:rgba(115,154,191,.13); color:var(--app-ink); }
+
+.app-shell .app-account-nav { flex-wrap:wrap; }
+.app-shell .appearance-switch-compact .appearance-switch-track { gap:1px; padding:2px; border-radius:8px; }
+.app-shell .appearance-switch-compact .appearance-switch-option > span {
+    min-width:24px;
+    min-height:24px;
+    padding:3px;
+    border-radius:5px;
+}
+.app-shell .appearance-switch-compact .appearance-switch-option svg { width:14px; height:14px; }
+
+/* Theme save failures must be visible, not only announced by screen readers. */
+.app-shell .app-theme-switch-host { position:relative; }
+.app-shell .app-theme-save-error {
+    display:block;
+    width:fit-content;
+    max-width:100%;
+    padding:.4rem .65rem;
+    border:1px solid var(--app-danger);
+    border-radius:.4rem;
+    background:var(--app-panel);
+    color:var(--app-danger);
+    font-size:var(--fs-sm);
+    line-height:1.4;
+    overflow-wrap:anywhere;
+}
+.app-shell .app-theme-save-error-popover {
+    position:absolute;
+    top:calc(100% + .5rem);
+    right:0;
+    z-index:1050;
+    width:19rem;
+    max-width:calc(100vw - 1rem);
+    box-shadow:0 .4rem 1rem rgba(0,0,0,.2);
+}
+
+/* Bootstrap 5.1 applies its own text color to striped rows. */
+html[data-bareprox-theme="dark"] .app-shell .backup-schedules-table {
+    --bs-table-striped-color: var(--app-ink);
+    --bs-table-striped-bg: rgba(127, 155, 187, .08);
+    color: var(--app-ink);
+}
+html[data-bareprox-theme="dark"] .app-shell .backup-schedules-table thead th {
+    background-color: var(--app-panel);
+    color: var(--app-ink);
+}
+
+/* Migration template pages use the shared workspace cards and resolved theme.
+   Bootstrap 5 striped rows otherwise retain its default dark text in dark mode. */
+.app-shell .migration-templates .template-panel { min-width:0;overflow:hidden; }
+.app-shell .migration-templates .template-panel-header { padding:1rem 1.25rem; }
+.app-shell .migration-templates .template-panel-footer { padding:.85rem 1.25rem;background:transparent;border-color:var(--app-line); }
+.app-shell .migration-templates .template-actions { display:flex;flex-wrap:wrap;align-items:center;gap:.5rem; }
+.app-shell .migration-templates .template-actions .btn { white-space:nowrap; }
+.app-shell .migration-templates .template-title,
+.app-shell .migration-templates .template-name { overflow-wrap:anywhere; }
+.app-shell .migration-templates .template-name { min-width:12rem;max-width:32rem;font-weight:600; }
+.app-shell .migration-templates .template-table-scroll { width:100%; }
+.app-shell .migration-templates .templates-list { min-width:850px; }
+.app-shell .migration-templates .templates-table {
+    --bs-table-bg:transparent;
+    --bs-table-color:var(--app-ink);
+    --bs-table-border-color:var(--app-line);
+    --bs-table-striped-color:var(--app-ink);
+    --bs-table-striped-bg:rgba(127,155,187,.08);
+    --bs-table-hover-color:var(--app-ink);
+    --bs-table-hover-bg:rgba(127,155,187,.16);
+    --bs-table-active-color:var(--app-ink);
+    --bs-table-active-bg:rgba(127,155,187,.2);
+    color:var(--app-ink);
+}
+.app-shell .migration-templates .templates-table > :not(caption) > * > * {
+    padding:.85rem 1rem;
+    color:var(--app-ink);
+    border-color:var(--app-line);
+    vertical-align:middle;
+}
+.app-shell .migration-templates .templates-table thead th {
+    background:var(--app-side);
+    color:var(--app-muted);
+    white-space:nowrap;
+}
+.app-shell .migration-templates .template-section,
+.app-shell .migration-templates .template-form-actions { border-color:var(--app-line)!important; }
+.app-shell .migration-templates .template-section legend { color:var(--app-ink); }
+.app-shell .migration-templates .template-form-actions { border-top:1px solid; }
+.app-shell .migration-templates .template-table-scroll:focus-visible { outline:2px solid var(--app-accent);outline-offset:-2px; }
+@media (max-width:767px) {
+    .app-shell .migration-templates .template-panel-header { align-items:stretch!important; }
+    .app-shell .migration-templates .template-panel-header > .template-actions { width:100%; }
+}
+
+/* Users and roles: resolve ALL table, modal and permission colors from the
+   active BareProx palette. Bootstrap's default striped overlays otherwise
+   introduce light cells and unreadable dark-theme text. Scoped to this page. */
+.app-shell .users-roles-page {
+    color:var(--app-ink);
+}
+.app-shell .users-roles-page .users-table-shell {
+    background:var(--app-panel);
+    border:1px solid var(--app-line);
+    border-radius:12px;
+    overflow-x:auto;
+}
+.app-shell .users-roles-page .users-table-shell:focus-visible {
+    outline:2px solid var(--app-accent);
+    outline-offset:2px;
+}
+.app-shell .users-roles-page .users-table {
+    min-width:710px;
+    --bs-table-bg:var(--app-panel);
+    --bs-table-color:var(--app-ink);
+    --bs-table-border-color:var(--app-line);
+    --bs-table-striped-color:var(--app-ink);
+    --bs-table-striped-bg:transparent;
+    --bs-table-hover-color:var(--app-ink);
+    --bs-table-hover-bg:transparent;
+    color:var(--app-ink);
+}
+.app-shell .users-roles-page .users-table > :not(caption) > * > * {
+    padding:.8rem 1rem;
+    color:var(--app-ink);
+    background-color:var(--app-panel);
+    border-color:var(--app-line);
+    box-shadow:none;
+    vertical-align:middle;
+}
+.app-shell .users-roles-page .users-table > thead > tr > th {
+    background-color:var(--app-side);
+    color:var(--app-muted);
+    font-size:var(--fs-xs);
+    font-weight:750;
+    letter-spacing:.04em;
+    text-transform:uppercase;
+    white-space:nowrap;
+    border-bottom:1px solid var(--app-line);
+}
+.app-shell .users-roles-page .users-table > tbody > tr:nth-child(even) > td {
+    background-color:color-mix(in srgb, var(--app-panel) 94%, var(--app-accent));
+}
+.app-shell .users-roles-page .users-table > tbody > tr:hover > td {
+    background-color:color-mix(in srgb, var(--app-panel) 84%, var(--app-accent));
+}
+.app-shell .users-roles-page .users-table > tbody > tr > td:nth-child(-n+3) {
+    overflow-wrap:anywhere;
+}
+.app-shell .users-roles-page .users-table > tbody > tr > td:last-child {
+    white-space:nowrap;
+}
+.app-shell .users-roles-page .users-table .btn {
+    white-space:nowrap;
+}
+.app-shell .users-roles-page .users-role-panel {
+    background:var(--app-panel);
+    color:var(--app-ink);
+    border:1px solid var(--app-line);
+    border-radius:12px;
+    overflow:hidden;
+}
+.app-shell .users-roles-page .users-role-summary {
+    display:list-item;
+    padding:.9rem 1.2rem;
+    cursor:pointer;
+    color:var(--app-ink);
+    background:var(--app-panel);
+}
+.app-shell .users-roles-page .users-role-summary::marker {
+    color:var(--app-accent);
+}
+.app-shell .users-roles-page .users-role-summary:hover {
+    background:color-mix(in srgb, var(--app-panel) 90%, var(--app-accent));
+}
+.app-shell .users-roles-page .users-role-summary:focus-visible {
+    outline:2px solid var(--app-accent);
+    outline-offset:-2px;
+}
+.app-shell .users-roles-page .users-role-panel[open] > .users-role-summary {
+    background:var(--app-side);
+    border-bottom:1px solid var(--app-line);
+}
+.app-shell .users-roles-page .users-role-body {
+    padding:1rem 1.2rem 1.2rem;
+    color:var(--app-ink);
+}
+.app-shell .users-roles-page .users-permission-choice {
+    min-height:42px;
+    display:block;
+    padding:.55rem .75rem .55rem 2.2rem;
+    margin:0;
+    border:1px solid var(--app-line);
+    border-radius:8px;
+    background:var(--app-side);
+    color:var(--app-ink);
+    cursor:pointer;
+    overflow-wrap:anywhere;
+}
+.app-shell .users-roles-page .users-permission-choice:hover,
+.app-shell .users-roles-page .users-permission-choice:focus-within {
+    background:color-mix(in srgb, var(--app-side) 85%, var(--app-accent));
+}
+.app-shell .users-roles-page .users-permission-choice:focus-within {
+    outline:2px solid var(--app-accent);
+    outline-offset:1px;
+}
+.app-shell .users-roles-page .users-role-picker {
+    min-width:0;
+    padding:.7rem 1rem 1rem;
+    border:1px solid var(--app-line);
+    border-radius:10px;
+    background:var(--app-side);
+    color:var(--app-ink);
+}
+.app-shell .users-roles-page .users-role-picker > legend {
+    color:var(--app-ink);
+    background:var(--app-panel);
+    border-radius:5px;
+}
+.app-shell .users-roles-page .form-check-label {
+    color:var(--app-ink);
+}
+.app-shell .users-roles-page .form-check-input {
+    background-color:var(--app-panel);
+    border-color:var(--app-muted);
+}
+.app-shell .users-roles-page .form-check-input:checked {
+    background-color:var(--app-accent);
+    border-color:var(--app-accent);
+}
+.app-shell .users-roles-page .form-check-input:focus-visible {
+    outline:2px solid var(--app-accent);
+    outline-offset:2px;
+    box-shadow:none;
+}
+.app-shell .users-roles-page .modal-header,
+.app-shell .users-roles-page .modal-footer {
+    border-color:var(--app-line);
+}
+.app-shell .users-roles-page .modal-header {
+    background:var(--app-side);
+    color:var(--app-ink);
+    border-radius:12px 12px 0 0;
+}
+.app-shell .users-roles-page .modal-footer {
+    background:color-mix(in srgb, var(--app-panel) 94%, var(--app-side));
+    border-radius:0 0 12px 12px;
+}
+html[data-bareprox-theme="dark"] .app-shell .users-roles-page .modal-header .btn-close {
+    filter:invert(1) grayscale(100%);
+}
+@media (max-width:767px) {
+    .app-shell .users-roles-page .users-role-body { padding:.85rem; }
+    .app-shell .users-roles-page .users-role-summary { padding:.85rem 1rem; }
+}
+
+/* Accounts: compact, accessible controls for optional email, passwords
+   and mixed operator roles. All surfaces honor the active BareProx theme. */
+.app-shell .users-roles-page .users-page-heading { padding-bottom:.85rem; }
+.app-shell .users-roles-page .users-page-heading h2 { font-size:var(--fs-lg); letter-spacing:-.025em; color:var(--app-ink); }
+.app-shell .users-roles-page .users-page-heading p { max-width:68ch; line-height:1.6; }
+.app-shell .users-roles-page .users-create-modal-body { padding:1.4rem 1.6rem; }
+.app-shell .users-roles-page .users-form-section-heading {
+    padding-left:.85rem;
+    border-left:3px solid var(--app-accent);
+    margin-bottom:1rem;
+}
+.app-shell .users-roles-page .users-form-section-heading h4 { color:var(--app-ink); }
+.app-shell .users-roles-page .users-optional-tag {
+    color:var(--app-muted);
+    font-size:var(--fs-xs);
+    font-weight:500;
+    margin-left:.35rem;
+}
+.app-shell .users-roles-page .users-role-grid {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:.55rem;
+}
+.app-shell .users-roles-page .users-role-choice {
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    gap:.7rem;
+    min-height:46px;
+    margin:0;
+    padding:.6rem .75rem;
+    border:1px solid var(--app-line);
+    background:var(--app-panel);
+    border-radius:9px;
+    min-width:0;
+}
+.app-shell .users-roles-page .users-role-choice .form-check-input {
+    float:none;
+    margin:0;
+    flex:0 0 auto;
+}
+.app-shell .users-roles-page .users-role-choice:has(.form-check-input:checked) {
+    border-color:var(--app-accent);
+    background:color-mix(in srgb,var(--app-panel) 82%,var(--app-accent));
+}
+.app-shell .users-roles-page .users-role-choice:has(.form-check-input:disabled) {
+    opacity:.48;
+    cursor:not-allowed;
+}
+.app-shell .users-roles-page .users-role-choice:focus-within {
+    outline:2px solid var(--app-accent);
+    outline-offset:1px;
+}
+@media(max-width:560px){
+    .app-shell .users-roles-page .users-create-modal-body { padding:1.1rem; }
+    .app-shell .users-roles-page .users-role-grid { grid-template-columns:1fr; }
+}
+
+
+/* Identity account management uses the same themed settings navigation and
+   surface colors as the rest of BareProx, in light and dark modes. */
+.app-shell .account-manage .settings-shell {
+    grid-template-columns: 220px minmax(0, 1fr);
+}
+.app-shell .account-manage .settings-menu .nav-pills {
+    gap: .2rem;
+}
+.app-shell .account-manage .settings-menu .nav-pills .nav-link {
+    display: block;
+    border-radius: 8px;
+    padding: .6rem;
+    color: var(--app-ink);
+    background: transparent;
+}
+.app-shell .account-manage .settings-menu .nav-pills .nav-link:hover {
+    background: color-mix(in srgb, var(--app-accent) 12%, var(--app-panel));
+    color: var(--app-ink);
+}
+.app-shell .account-manage .settings-menu .nav-pills .nav-link.active {
+    color: var(--app-ink);
+    background: color-mix(in srgb, var(--app-accent) 22%, var(--app-panel));
+    box-shadow: inset 3px 0 0 var(--app-accent);
+}
+.app-shell .account-manage .settings-menu .nav-pills .nav-link:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 2px;
+}
+.app-shell .account-manage .account-manage-content {
+    min-width: 0;
+    padding: 1.25rem 1.5rem;
+    background: var(--app-panel);
+    color: var(--app-ink);
+    border: 1px solid var(--app-line);
+    border-radius: 12px;
+}
+.app-shell .account-manage .account-manage-content .col-md-6 {
+    width: 100%;
+    max-width: 600px;
+}
+@media (max-width: 767.98px) {
+    .app-shell .account-manage .settings-shell {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .app-shell .account-manage .settings-menu {
+        position: static;
+    }
+    .app-shell .account-manage .account-manage-content {
+        padding: 1rem;
+    }
+}
+
+
+/* Shared backup schedule editor: use the existing light/dark theme tokens. */
+.backup-schedule-page { width: 100%; }
+.backup-schedule-section {
+    min-width: 0;
+    background: var(--app-panel);
+    color: var(--app-ink);
+    border-color: var(--app-line);
+}
+.backup-schedule-section > legend.card-header {
+    width: 100%;
+    float: none;
+    padding: .9rem 1rem;
+    border-bottom: 1px solid var(--app-line);
+    background: var(--app-panel-heading, var(--app-side));
+    color: var(--app-ink);
+}
+.backup-section-number {
+    display: inline-grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    margin-right: .5rem;
+    border-radius: 50%;
+    background: var(--app-selected, var(--app-hover));
+    color: var(--app-accent);
+    font-weight: 700;
+    font-size: var(--fs-xs);
+}
+.backup-schedule-section .form-text { color: var(--app-muted); }
+.backup-choice-card {
+    display: flex;
+    flex-direction: column;
+    gap: .4rem;
+    height: 100%;
+    padding: .9rem 1rem;
+    cursor: pointer;
+    border: 1px solid var(--app-control-border);
+    border-radius: .6rem;
+    background: var(--app-control);
+    color: var(--app-ink);
+}
+.backup-choice-card span { color: var(--app-muted); font-size: var(--fs-sm); }
+.backup-choice-card:hover { border-color: var(--app-accent); }
+.backup-schedule-section .btn-check:checked + .backup-choice-card {
+    border-color: var(--app-accent);
+    background: var(--app-selected, var(--app-hover));
+    box-shadow: inset 0 0 0 1px var(--app-accent);
+}
+.backup-schedule-section .btn-check:focus-visible + .backup-choice-card,
+.backup-schedule-section .btn-check:focus-visible + .btn {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 3px;
+}
+.backup-segmented { max-width: 100%; flex-wrap: wrap; }
+/* Do not use Bootstrap's white-on-secondary badge in the light theme. */
+.backup-schedule-section .backup-exclusion-count {
+    background: var(--app-side);
+    border: 1px solid var(--app-line);
+    color: var(--app-ink);
+    font-weight: 600;
+}
+.backup-exclude-list {
+    overflow-y: auto;
+    max-height: 320px;
+    border: 1px solid var(--app-line);
+    border-radius: .5rem;
+    padding: .6rem;
+    background: var(--app-control);
+}
+.backup-exclude-row {
+    padding-top: .3rem;
+    padding-bottom: .3rem;
+    border-bottom: 1px solid var(--app-line);
+}
+.backup-exclude-row:last-child { border-bottom: 0; }
+.backup-recipient-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .35rem;
+    margin-bottom: .45rem;
+}
+.backup-recipient-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    max-width: 100%;
+    padding: .3rem .5rem;
+    border: 1px solid var(--app-line);
+    border-radius: .5rem;
+    background: var(--app-selected, var(--app-hover));
+    color: var(--app-ink);
+    overflow-wrap: anywhere;
+}
+.backup-recipient-chip .btn-close { font-size: var(--fs-xs); background-color: var(--app-muted); }
+.backup-source-details dd { overflow-wrap: anywhere; }
+.backup-schedule-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    padding: .8rem 1rem;
+    border: 1px solid var(--app-line);
+    border-radius: .6rem;
+    background: var(--app-panel);
+    box-shadow: 0 -2px 12px color-mix(in srgb, var(--app-bg) 65%, transparent);
+}
+.backup-schedule-summary {
+    position: sticky;
+    top: 84px;
+    max-height: calc(100vh - 100px);
+    overflow-y: auto;
+    background: var(--app-panel);
+    border-color: var(--app-line);
+    color: var(--app-ink);
+}
+.backup-schedule-summary dt { margin-top: .55rem; color: var(--app-muted); font-weight: 500; }
+.backup-schedule-summary dd { overflow-wrap: anywhere; }
+.backup-schedule-summary .card-header {
+    background: var(--app-panel-heading, var(--app-side));
+    color: var(--app-ink);
+}
+@media (max-width: 991.98px) {
+    .backup-schedule-summary { position: static; max-height: none; }
+}
+
+/* Migration wizard view styles; extracted from Views/Migration/Migrate.cshtml. */
+.btn-q-revert[hidden] {
+        display: none;
+    }
+
+    .migration-status-dot {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        vertical-align: middle;
+        border: 1px solid var(--app-line);
+    }
+
+        .migration-status-dot.is-green {
+            background-color: var(--app-success);
+        }
+
+        .migration-status-dot.is-red {
+            background-color: var(--app-danger);
+        }
+
+        .migration-status-dot.is-gray {
+            background-color: var(--app-muted);
+        }
+
+    .migration-choice-note {
+        font-size: var(--fs-sm);
+    }
+
+    .migration-shell {
+        max-width: 1700px;
+        margin-inline: auto;
+    }
+
+    .migration-toolbar {
+        display: flex;
+        gap: .65rem;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .migration-queue-controls {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: .75rem;
+        margin-left: auto;
+    }
+
+    .migration-transport {
+        position: relative;
+        flex-shrink: 0;
+    }
+
+    .migration-transport .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 42px;
+        height: 42px;
+        padding: 0;
+        border: 1px solid var(--app-control-border);
+        border-radius: 50%;
+        background: linear-gradient(160deg, var(--app-side), var(--app-control) 70%);
+        box-shadow: inset 0 1px 2px color-mix(in srgb, var(--app-ink) 20%, transparent), 0 2px 4px color-mix(in srgb, var(--app-bg) 25%, transparent);
+    }
+
+    .migration-transport .migration-transport-play { color: var(--app-success); }
+    .migration-transport .migration-transport-pause { color: var(--app-info); }
+    .migration-transport .migration-transport-stop { color: var(--app-warning); }
+    .migration-transport .btn:hover:not(:disabled) { border-color: currentColor; background: var(--app-hover); }
+    .migration-transport .btn:active:not(:disabled),
+    .migration-transport .btn[aria-pressed="true"] { background: var(--app-hover); box-shadow: inset 0 2px 4px color-mix(in srgb, var(--app-bg) 35%, transparent); }
+    .migration-transport .btn:focus-visible,
+    .migration-control-hint:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 3px; border-radius: 50%; }
+    .migration-transport .btn:disabled { pointer-events: none; opacity: .45; }
+    .migration-control-hint { display: inline-flex; }
+    .migration-control-description {
+        position: absolute;
+        right: 0;
+        bottom: calc(100% + 8px);
+        z-index: 1050;
+        width: max-content;
+        max-width: min(280px, calc(100vw - 48px));
+        padding: .6rem .75rem;
+        border: 1px solid var(--app-control-border);
+        border-radius: 8px;
+        background: var(--app-control);
+        color: var(--app-ink);
+        box-shadow: 0 4px 12px color-mix(in srgb, var(--app-bg) 30%, transparent);
+        font-size: var(--fs-xs);
+        font-weight: 400;
+        line-height: 1.4;
+        white-space: normal;
+        visibility: hidden;
+        opacity: 0;
+        pointer-events: none;
+    }
+    .migration-control-hint:hover .migration-control-description,
+    .migration-control-hint:focus-within .migration-control-description { visibility: visible; opacity: 1; }
+
+    .migration-context {
+        display: flex;
+        gap: .5rem;
+        flex-wrap: wrap;
+    }
+
+        .migration-context span {
+            border: 1px solid var(--bs-border-color);
+            border-radius: .5rem;
+            padding: .35rem .65rem;
+            font-size: var(--fs-sm);
+        }
+
+        .migration-context strong {
+            margin-left: .25rem;
+        }
+
+    .migration-section-title {
+        font-size: var(--fs-lg);
+        font-weight: 650;
+        margin: 0;
+    }
+
+    .migration-table {
+        --bs-table-bg: transparent;
+    }
+
+    .source-inventory-detail {
+        color: inherit;
+        border: 0;
+        border-bottom: 1px dotted var(--bs-secondary-color);
+        padding: 0;
+        background: transparent;
+        font: inherit;
+        cursor: help;
+        text-align: inherit;
+    }
+    .source-inventory-detail:hover,
+    .source-inventory-detail:focus-visible {
+        color: var(--app-accent);
+        border-bottom-color: var(--app-accent);
+    }
+    .migration-inventory-popover {
+        --bs-popover-max-width: min(410px, calc(100vw - 32px));
+    }
+    .migration-inventory-popover .popover-body {
+        max-height: 55vh;
+        overflow-y: auto;
+        overflow-wrap: anywhere;
+    }
+
+        .migration-table thead th {
+            font-size: var(--fs-xs);
+            text-transform: uppercase;
+            letter-spacing: .035em;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .migration-table tbody td {
+            padding-block: .7rem;
+        }
+
+        .migration-table .migration-vm-name {
+            font-weight: 600;
+        }
+    .migration-vm-select {
+        border: 0;
+        background: transparent;
+        padding: 0;
+        color: var(--app-accent);
+        font: inherit;
+        font-weight: 600;
+        text-align: left;
+        cursor: pointer;
+    }
+    .migration-vm-select:focus-visible {
+        outline: 2px solid var(--app-accent);
+        outline-offset: 3px;
+        border-radius: 2px;
+    }
+    .migration-vm-select:disabled {
+        color: var(--bs-secondary-color);
+        cursor: not-allowed;
+    }
+    #vmx-table tbody tr.migration-source-locked > td {
+        color: var(--bs-secondary-color);
+    }
+
+    .migration-state {
+        font-weight: 600;
+        font-size: var(--fs-xs);
+        border-radius: 99px;
+        display: inline-block;
+        padding: .25rem .55rem;
+        background: var(--bs-secondary-bg);
+        color: var(--bs-body-color);
+    }
+
+        .migration-state.is-success {
+            background: color-mix(in srgb, var(--app-success) 12%, transparent);
+            color: var(--app-success);
+        }
+
+        .migration-state.is-danger {
+            background: color-mix(in srgb, var(--app-danger) 12%, transparent);
+            color: var(--app-danger);
+        }
+
+        .migration-state.is-active {
+            background: color-mix(in srgb, var(--app-accent) 11%, transparent);
+            color: var(--app-accent);
+        }
+
+        .migration-state.is-warning {
+            background: color-mix(in srgb, var(--app-warning) 14%, transparent);
+            color: var(--app-warning);
+        }
+
+    /* Read-only checkpoint progress; the bar is not a time-based ETA. */
+    .migration-queue-progress { width: 136px; max-width: 100%; margin-top: .3rem; }
+    .migration-queue-progress-track {
+        height: 5px; overflow: hidden; border-radius: 99px;
+        background: var(--bs-secondary-bg); border: 1px solid var(--bs-border-color);
+    }
+    .migration-queue-progress-fill {
+        height: 100%; background: var(--app-accent);
+        border-radius: inherit; transition: width .25s ease;
+    }
+    .migration-queue-progress.is-stopped .migration-queue-progress-fill { background: var(--app-danger); }
+    @media (prefers-reduced-motion: reduce) { .migration-queue-progress-fill { transition: none; } }
+
+    .migration-log-time {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .migration-empty {
+        padding: 2rem;
+        text-align: center;
+        color: var(--bs-secondary-color);
+    }
+
+    @media(max-width:767px) {
+        .migration-toolbar .btn {
+            flex: 1;
+        }
+    }
+
+/* Schedule state uses the shared theme palette, without inline colors. */
+.backup-schedule-summary .backup-schedule-state {
+    font-weight: 650;
+    color: var(--app-success);
+}
+:root[data-bareprox-theme] { --app-schedule-paused: #fb923c; }
+html[data-bareprox-theme="light"] { --app-schedule-paused: #c2410c; }
+.backup-schedule-summary .backup-schedule-state.is-paused {
+    color: var(--app-schedule-paused);
+}
+
+
+/* Backup dashboard – shared semantic palette for dark/light app shell. */
+.backup-dashboard {
+    --backup-success: var(--app-success);
+    --backup-warning: var(--app-warning);
+    --backup-danger: var(--app-danger);
+    --backup-muted: var(--app-muted);
+    --backup-panel: var(--app-panel);
+    --backup-border: var(--app-line);
+    min-width: 0;
+    color: var(--app-ink);
+}
+.backup-dashboard .backup-dashboard-muted { color: var(--backup-muted); }
+.backup-dashboard .backup-dashboard-success { color: var(--backup-success); }
+.backup-dashboard .backup-dashboard-warning { color: var(--backup-warning); }
+.backup-dashboard .backup-dashboard-danger { color: var(--backup-danger); }
+.backup-dashboard .backup-dashboard-heading h1 { letter-spacing: -.025em; }
+.backup-dashboard .backup-dashboard-stat,
+.backup-dashboard .backup-dashboard-schedules {
+    background: var(--backup-panel);
+    border: 1px solid var(--backup-border);
+    color: var(--app-ink);
+    border-radius: .85rem;
+}
+.backup-dashboard .backup-dashboard-stat .card-body { padding: .8rem .95rem; }
+.app-shell .backup-dashboard .backup-dashboard-stat-label {
+    margin-bottom: .35rem;
+    font-size: var(--fs-xs);
+    font-weight: 650;
+    letter-spacing: .025em;
+    color: var(--backup-muted);
+}
+.backup-dashboard .backup-dashboard-stat-value {
+    font-size: var(--fs-2xl);
+    line-height: 1.15;
+    font-weight: 750;
+    letter-spacing: -.025em;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.backup-dashboard .backup-dashboard-stat-sub {
+    color: var(--backup-muted);
+    font-size: var(--fs-sm);
+    font-weight: 450;
+    letter-spacing: normal;
+}
+.backup-dashboard .backup-dashboard-stat-meta {
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+}
+.backup-dashboard .backup-dashboard-schedules > .card-header {
+    background: var(--app-panel-heading, var(--app-side));
+    color: var(--app-ink);
+    padding: 1rem 1.25rem;
+    border-color: var(--backup-border);
+}
+.backup-dashboard .backup-dashboard-search { width: min(18rem, 100%); }
+.backup-dashboard .backup-dashboard-filters { flex-wrap: wrap; }
+.backup-dashboard .backup-dashboard-filters .btn {
+    font-size: var(--fs-xs);
+    color: var(--app-muted);
+    border-color: var(--app-control-border);
+}
+.backup-dashboard .backup-dashboard-filters .btn.active {
+    background: var(--app-selected, var(--app-hover));
+    border-color: var(--app-accent);
+    color: var(--app-ink);
+}
+.backup-dashboard .backup-dashboard-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+}
+.backup-dashboard .backup-dashboard-table {
+    --bs-table-color: var(--app-ink);
+    --bs-table-bg: var(--app-panel);
+    --bs-table-border-color: var(--app-line);
+    --bs-table-hover-bg: var(--app-hover);
+    --bs-table-hover-color: var(--app-ink);
+    min-width: 1040px;
+    font-size: var(--fs-md);
+}
+.backup-dashboard .backup-dashboard-table th {
+    font-weight: 650;
+    white-space: nowrap;
+    color: var(--app-muted);
+    border-bottom: 1px solid var(--app-line);
+    padding: .8rem 1rem;
+}
+.backup-dashboard .backup-dashboard-table td {
+    padding: 1rem;
+    border-bottom: 1px solid var(--app-line);
+    vertical-align: middle;
+    min-width: 9.5rem;
+}
+.backup-dashboard .backup-dashboard-table th:first-child,
+.backup-dashboard .backup-dashboard-table td:first-child { min-width: 14rem; }
+.backup-dashboard .backup-dashboard-table tbody tr:last-child td { border-bottom: 0; }
+.backup-dashboard .backup-dashboard-row.is-paused > td { color: var(--app-muted); }
+.backup-dashboard .backup-dashboard-name {
+    color: var(--app-ink);
+    font-weight: 650;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+.backup-dashboard .backup-dashboard-name:hover { color: var(--app-accent); text-decoration: underline; }
+.backup-dashboard .backup-dashboard-pill,
+.backup-dashboard .backup-dashboard-tag {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .25rem;
+    width: fit-content;
+    max-width: 100%;
+    padding: .16rem .55rem;
+    border: 1px solid var(--app-line);
+    border-radius: 100rem;
+    background: var(--app-control);
+    color: var(--app-muted);
+    font-size: var(--fs-xs);
+    line-height: 1.5;
+    font-weight: 650;
+    white-space: nowrap;
+}
+.backup-dashboard .backup-dashboard-pill.is-active,
+.backup-dashboard .backup-dashboard-pill.is-success {
+    color: var(--backup-success);
+    border-color: color-mix(in srgb, var(--backup-success) 42%, var(--app-line));
+    background: color-mix(in srgb, var(--backup-success) 8%, var(--app-panel));
+}
+.backup-dashboard .backup-dashboard-pill.is-paused,
+.backup-dashboard .backup-dashboard-pill.is-warning {
+    color: var(--backup-warning);
+    border-color: color-mix(in srgb, var(--backup-warning) 42%, var(--app-line));
+    background: color-mix(in srgb, var(--backup-warning) 8%, var(--app-panel));
+}
+.backup-dashboard .backup-dashboard-pill.is-failed {
+    color: var(--backup-danger);
+    border-color: color-mix(in srgb, var(--backup-danger) 42%, var(--app-line));
+    background: color-mix(in srgb, var(--backup-danger) 8%, var(--app-panel));
+}
+.backup-dashboard .backup-dashboard-pill.is-running { color: var(--app-info); }
+.backup-dashboard .backup-dashboard-tag {
+    border-radius: .35rem;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+}
+.backup-dashboard .backup-dashboard-replication { overflow-wrap: anywhere; }
+.backup-dashboard .backup-dashboard-actions,
+.backup-dashboard .backup-dashboard-actions td { white-space: nowrap; min-width: 9rem; }
+.backup-dashboard .backup-dashboard-more {
+    min-width: 2.25rem;
+    font-size: var(--fs-lg);
+    line-height: 1;
+}
+.backup-dashboard .backup-dashboard-more::after { display: none; }
+.backup-dashboard .backup-dashboard-empty { padding: 3.5rem 1.5rem; }
+.backup-dashboard .card-footer { background: var(--app-panel); border-color: var(--app-line); }
+.backup-dashboard .dropdown-menu {
+    z-index: 1050;
+    color: var(--app-ink);
+    background: var(--app-panel);
+    border: 1px solid var(--app-line);
+}
+.backup-dashboard .dropdown-item { color: var(--app-ink); }
+.backup-dashboard .dropdown-item:hover,
+.backup-dashboard .dropdown-item:focus {
+    color: var(--app-ink);
+    background: var(--app-hover);
+}
+@media (max-width: 575.98px) {
+    .backup-dashboard .backup-dashboard-heading { gap: .75rem; }
+    .backup-dashboard .backup-dashboard-toolbar { padding: .85rem 1rem; }
+    .backup-dashboard .backup-dashboard-search { width: 100%; }
+}
+
+/* Consistent app-shell typography; login/setup have independent styling. */
+.app-shell {
+    font-size: var(--fs-md);
+    line-height: 1.5;
+}
+/* Bundled Bootstrap 5.0 uses direct button sizes rather than --bs-btn-*.
+   Set its custom properties and the matching fallback declarations. */
+.app-shell .btn {
+    --bs-btn-padding-y: .4375rem;
+    --bs-btn-padding-x: .75rem;
+    --bs-btn-font-size: var(--fs-md);
+    min-height: 2.5rem;
+    padding: var(--bs-btn-padding-y) var(--bs-btn-padding-x);
+    font-size: var(--bs-btn-font-size);
+    line-height: 1.5;
+}
+.app-shell .btn-sm,
+.app-shell .btn-group-sm > .btn {
+    --bs-btn-padding-y: .25rem;
+    --bs-btn-padding-x: .5rem;
+    --bs-btn-font-size: var(--fs-sm);
+    min-height: 2.143rem;
+    padding: var(--bs-btn-padding-y) var(--bs-btn-padding-x);
+    font-size: var(--bs-btn-font-size);
+}
+.app-shell :is(.form-control, .form-select, .input-group-text) {
+    min-height: 2.5rem;
+    padding: .4375rem .75rem;
+    font-size: var(--fs-md);
+    line-height: 1.5;
+}
+.app-shell .form-select { padding-right: 2.25rem; }
+.app-shell :is(.form-control-sm, .form-select-sm) {
+    min-height: 2.143rem;
+    padding: .25rem .5rem;
+    font-size: var(--fs-sm);
+}
+.app-shell .form-select-sm { padding-right: 2rem; }
+.app-shell .input-group-sm > :is(.form-control, .form-select, .input-group-text, .btn) {
+    min-height: 2.143rem;
+    padding-top: .25rem;
+    padding-bottom: .25rem;
+    font-size: var(--fs-sm);
+}
+.app-shell :is(.dropdown-menu, .table) { font-size: var(--fs-md); }
+.app-shell .field-xs { width: 6rem; max-width: 100%; }
+.app-shell .field-sm { width: 10rem; max-width: 100%; }
+.app-shell .field-md { width: 20rem; max-width: 100%; }
+.app-shell .field-lg { width: 32rem; max-width: 100%; }
+.app-shell .form-content-width { width: 100%; max-width: 48rem; }
+.app-shell textarea.form-control {
+    width: 100%;
+    max-width: 48rem;
+    min-height: 2.5rem;
+    height: auto;
+}
+.app-shell .input-group > :is(.form-control, .form-select) {
+    /* Preserve a joined control next to its button. */
+    width: 1%;
+    min-width: 0;
+}
+@media (max-width: 575.98px) {
+    .app-shell :is(.field-md, .field-lg) { width: 100%; }
+}
+.app-shell :is(.small, small, .form-text) {
+    font-size: var(--fs-sm);
+}
+.app-shell :is(pre, code, .font-monospace) {
+    font-size: var(--fs-sm);
+}
+.app-shell :is(.badge, .backup-dashboard-tag, .backup-dashboard-pill) {
+    font-size: var(--fs-xs);
+}
+.app-shell h1, .app-shell .h1 {
+    font-size: var(--fs-xl);
+    font-weight: 650;
+    line-height: 1.25;
+}
+.app-shell h2, .app-shell .h2 {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    line-height: 1.25;
+}
+.app-shell :is(h3, h4, h5, h6, .h3, .h4, .h5, .h6) {
+    font-size: var(--fs-md);
+    font-weight: 600;
+    line-height: 1.25;
+}
+.app-shell .fs-5 { font-size: var(--fs-lg) !important; }
+.app-shell .fs-6 { font-size: var(--fs-md) !important; }
+.app-shell .backup-dashboard .backup-dashboard-stat-value,
+.app-shell .bp-report-stat .number {
+    font-size: var(--fs-2xl);
+    line-height: 1.25;
+}
+
+/* Advisory only: keep the full migration concurrency range available. */
+.app-shell .migration-concurrency-range.is-untested::-webkit-slider-runnable-track {
+    background-color: color-mix(in srgb, var(--app-danger) 32%, var(--app-control));
+}
+.app-shell .migration-concurrency-range.is-untested::-moz-range-track {
+    background-color: color-mix(in srgb, var(--app-danger) 32%, var(--app-control));
+}
+.app-shell .migration-concurrency-range.is-untested::-webkit-slider-thumb {
+    background-color: var(--app-danger);
+}
+.app-shell .migration-concurrency-range.is-untested::-moz-range-thumb {
+    background-color: var(--app-danger);
+}

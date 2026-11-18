@@ -1,54 +1,86 @@
-﻿@model BareProx.Models.DatabaseConfigModels
-
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Models.DatabaseConfigModels
 @{
-    ViewData["Title"] = "Database Configuration Setup";
+    ViewData["Title"] = "Connect the BareProx database";
     Layout = "_SetupLayout";
 }
+<section class="setup-shell" aria-labelledby="setup-title">
+    <div class="setup-main">
+        <div class="setup-steps" aria-label="Setup progress">
+            <span class="setup-step is-current" aria-current="step">01 · Database</span>
+            <span class="setup-step">02 · Restart</span>
+            <span class="setup-step">03 · Administrator</span>
+        </div>
+        <p class="setup-eyebrow">Step one of three</p>
+        <h1 id="setup-title" class="setup-title">Connect your database</h1>
+        <p class="setup-lead">BareProx stores configuration, users and backup information in a local SQLite database. Save the configuration first, then restart the application to initialize the database and sign-in system.</p>
 
-<h1>@ViewData["Title"]</h1>
+        @if (TempData["ErrorMessage"] is string error)
+        {
+            <div class="setup-warning mb-3" role="alert">@error</div>
+        }
+        @if (TempData["SuccessMessage"] is string success)
+        {
+            <div class="setup-success" role="status">@success</div>
+        }
 
-<form asp-action="Config" asp-controller="Setup" method="post">
-    @Html.AntiForgeryToken()
+        <form asp-action="Config" asp-controller="Setup" method="post">
+            @Html.AntiForgeryToken()
+            <div asp-validation-summary="All" class="setup-validation text-danger mb-3" role="alert"></div>
+            <input type="hidden" name="DbType" value="Sqlite" />
+            <input type="hidden" name="DbName" value="BareProxDB" />
 
-    <!-- Hidden inputs for fixed config -->
-    <input type="hidden" name="DbType" value="Sqlite" />
-    <input type="hidden" name="DbName" value="BareProxDB" />
-
-    <!-- Optional: Visible info -->
-    <div class="alert alert-info">
-        This app is configured to use <strong>SQLite</strong> with database file <code>BareProxDB.db</code>.
+            <div class="setup-option">
+                <div class="setup-option-icon" aria-hidden="true">DB</div>
+                <div>
+                    <p class="setup-option-title">SQLite <span class="badge bg-success ms-1">Selected</span></p>
+                    <div class="setup-option-details">
+                        Built-in database · No external server required.
+                        <div class="mt-2">File: <code>/data/BareProxDB.db</code></div>
+                    </div>
+                </div>
+            </div>
+            <div class="setup-divider"></div>
+            <div class="setup-action-row">
+                <button class="setup-primary-button" type="submit">Save database configuration <span aria-hidden="true">→</span></button>
+            </div>
+            <p class="setup-help mt-3">This creates the database configuration only. BareProx will initialize the actual database on the next application startup.</p>
+        </form>
     </div>
-
-    <button type="submit" class="btn btn-primary">Save Configuration</button>
-</form>
-
-
-@if (TempData["ErrorMessage"] is string errMsg)
-{
-    <div class="alert alert-danger mt-3">@errMsg</div>
-}
-@if (TempData["SuccessMessage"] is string successMsg)
-{
-    <div class="alert alert-success mt-3">@successMsg</div>
-}
+    <aside class="setup-aside" aria-label="Setup guidance">
+        <div>
+            <p class="setup-aside-kicker">Getting started</p>
+            <h2>Three steps to a secure installation</h2>
+            <ol class="setup-checklist">
+                <li><span class="setup-list-number" aria-hidden="true">1</span><span><strong>Save database settings</strong> to the persistent configuration directory.</span></li>
+                <li><span class="setup-list-number" aria-hidden="true">2</span><span><strong>Restart BareProx</strong> so database tables and Identity services can initialize.</span></li>
+                <li><span class="setup-list-number" aria-hidden="true">3</span><span><strong>Create your Administrator</strong> with a username and password. Email is optional.</span></li>
+            </ol>
+        </div>
+        <div class="setup-note">Complete this setup on a trusted network before making BareProx available to other users.</div>
+    </aside>
+</section>
 
 @section Scripts {
     <partial name="_ValidationScriptsPartial" />
-    <script>
-        function updateVisibility() {
-            const isSql = document.getElementById("dbTypeSelector").value === "SqlServer";
-            document.querySelectorAll(".sql-only").forEach(div => {
-                div.style.display = isSql ? "block" : "none";
-
-                if (!isSql) {
-                    // clear values and validation messages
-                    div.querySelectorAll("input").forEach(i => i.value = "");
-                    div.querySelectorAll(".text-danger").forEach(e => e.textContent = "");
-                }
-            });
-        }
-
-        document.getElementById("dbTypeSelector").addEventListener("change", updateVisibility);
-        updateVisibility(); // run on initial load
-    </script>
 }

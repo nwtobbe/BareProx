@@ -1,0 +1,106 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@inject BareProx.Services.IAppTimeZoneService AppTimeZoneService
+@model IReadOnlyList<BareProx.Models.MigrationTemplateSummary>
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService RbacAuthorization
+@{
+    ViewData["Title"] = "Migration templates";
+    int page = ViewBag.Page;
+    bool hasMore = ViewBag.HasMore;
+    var canManageTemplates = (await RbacAuthorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.MigrationQueue)).Succeeded;
+}
+<div class="migration-templates">
+    @if (TempData["TemplateMessage"] is string message)
+    {
+        <div class="alert alert-success" role="status">@message</div>
+    }
+    @if (TempData["TemplateError"] is string error)
+    {
+        <div class="alert alert-danger" role="alert">@error</div>
+    }
+    <section class="card template-panel" aria-labelledby="templatesTitle">
+        <div class="card-header template-panel-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+            <div>
+                <h1 id="templatesTitle" class="mb-1">Migration templates</h1>
+                <p class="small text-muted mb-0">Named presets for Linux and Windows, with only the settings you choose to apply.</p>
+            </div>
+            <div class="template-actions">
+                @if (canManageTemplates)
+                {
+                    <a class="btn btn-outline-primary" asp-controller="Migration" asp-action="BulkTemplates">Apply templates to VMs</a>
+                    <a class="btn btn-primary" asp-controller="MigrationTemplates" asp-action="New">Create template</a>
+                }
+                <a class="btn btn-outline-secondary" asp-controller="Migration" asp-action="Migrate">Back to migration</a>
+            </div>
+        </div>
+        <div class="card-body p-0">
+            @if (Model.Count == 0)
+            {
+                <div class="p-4 text-muted" role="status">No migration templates have been saved. Create a template to reuse your migration settings.</div>
+            }
+            else
+            {
+                <div class="table-responsive template-table-scroll" tabindex="0" role="region" aria-label="Saved migration templates">
+                    <table class="table table-striped table-hover align-middle templates-table templates-list mb-0">
+                        <caption class="visually-hidden">Latest saved version of each migration template</caption>
+                        <thead><tr>
+                            <th scope="col">Name</th><th scope="col">Guest OS</th><th scope="col">Migration</th>
+                            <th scope="col">Version</th><th scope="col">Disk method</th><th scope="col">Saved</th>
+                        </tr></thead>
+                        <tbody>
+                        @foreach (var item in Model)
+                        {
+                            <tr data-template-row style="cursor: pointer;">
+                                <td class="template-name"><a class="text-reset text-decoration-none" asp-controller="MigrationTemplates" asp-action="Edit" asp-route-id="@item.Id" data-template-edit>@item.Plan.Name</a></td>
+                                <td class="text-nowrap">@(item.Plan.GuestFamily ?? "Legacy")</td>
+                                <td class="text-nowrap">@(item.Plan.MigrationMode ?? "Legacy")</td>
+                                <td>@item.Plan.Version</td>
+                                <td>@(item.Plan.IsSelective ? item.Plan.Options!.DiskMode is { } mode ? BareProx.Services.Migration.Planning.Policies.MigrationFormatPolicy.DisplayName(mode) : "Keep current" : BareProx.Services.Migration.Planning.Policies.MigrationFormatPolicy.QueuedDisplayName((int)item.Plan.DiskMode))</td>
+                                <td class="text-nowrap">@AppTimeZoneService.ConvertUtcToApp(item.CreatedUtc).ToString("yyyy-MM-dd HH:mm")</td>
+                            </tr>
+                        }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+        <div class="card-footer template-panel-footer d-flex flex-wrap align-items-center justify-content-between gap-2">
+            <span class="small text-muted">Page @(page) · @Model.Count template(s) shown</span>
+            <nav class="template-actions" aria-label="Template pages">
+                @if (page > 1)
+                {
+                    <a class="btn btn-sm btn-outline-secondary" asp-route="MigrationTemplatesIndex" asp-route-page="@(page - 1)">Previous</a>
+                }
+                @if (hasMore)
+                {
+                    <a class="btn btn-sm btn-outline-secondary" asp-route="MigrationTemplatesIndex" asp-route-page="@(page + 1)">Next</a>
+                }
+            </nav>
+        </div>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/js/migration-template-list.js" asp-append-version="true"></script>
+}

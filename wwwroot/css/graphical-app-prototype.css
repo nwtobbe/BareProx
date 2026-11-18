@@ -1,0 +1,364 @@
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/* BareProx graphical application workspace styling.
+   Presentation-only: retains existing authorization, controllers, and migration/backup functionality. */
+:root{--app-ink:#e6edf7;--app-muted:#9caec6;--app-side:#101c2c;--app-panel:#18283b;--app-line:#33465d;--app-accent:#58abff}
+body.app-shell{background:#0b1523;color:var(--app-ink);font-family:Inter,"Segoe UI",system-ui,sans-serif;margin:0;min-height:100vh}
+.app-shell .app-topbar{height:64px;position:sticky;top:0;z-index:1040;background:#101e30!important;border-color:#34465a!important;box-shadow:none!important;margin:0!important;padding:0 24px}
+.app-shell .navbar-brand{font-size:var(--fs-lg);font-weight:750;letter-spacing:.02em;color:#fff!important}
+.app-shell .app-topbar .nav-link{color:#b9c9dc!important}
+.app-shell .app-topbar .nav-link:hover,.app-shell .app-topbar .nav-link:focus{color:#fff!important}
+.app-shell .app-topbar .navbar-toggler{background:#e9f2fc}
+.app-shell .app-frame{display:flex;min-height:calc(100vh - 64px)}
+.app-shell .app-sidebar{width:224px;flex:0 0 224px;background:var(--app-side);border-right:1px solid #26374a;padding:28px 14px 24px;display:flex;flex-direction:column;gap:5px}
+.app-shell .app-sidebar-label{font-size:var(--fs-xs);letter-spacing:.13em;text-transform:uppercase;color:#758da9;font-weight:800;padding:0 12px;margin:8px 0 12px}
+.app-shell .app-side-link{display:flex;gap:12px;align-items:center;color:#b8c8dc;text-decoration:none;border-radius:10px;font-size:var(--fs-md);font-weight:550;padding:12px 13px;transition:background .15s,color .15s}
+.app-shell .app-side-link:hover{background:#20334a;color:white}
+.app-shell .app-side-link.active{background:#234467;color:#fff;box-shadow:inset 3px 0 0 #69b5ff}
+.app-shell .app-side-icon{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;color:#75b9fa;font-size:var(--fs-md)}
+.app-shell .app-side-foot{margin-top:auto;padding:18px 12px 4px;border-top:1px solid #2a3c51;color:#8b9cb3;font-size:var(--fs-xs)}
+.app-shell .app-workspace{min-width:0;flex:1;padding:30px clamp(18px,3vw,45px) 55px}
+.app-shell .app-workspace>main{max-width:1700px;margin:0 auto}
+.app-shell h1,.app-shell h2,.app-shell h3,.app-shell h4,.app-shell h5,.app-shell h6{color:#eef5ff}
+.app-shell .text-muted,.app-shell .text-secondary,.app-shell .form-text,.app-shell small{color:#a6b8cc!important}
+.app-shell a:not(.btn):not(.nav-link):not(.app-side-link):not(.dropdown-item):not(.item){color:#76baff}
+.app-shell .card,.app-shell .modal-content,.app-shell .accordion-item,.app-shell .list-group-item{background:#182a3e;color:#e8f0fa;border:1px solid #344860;border-radius:13px;box-shadow:0 5px 24px rgba(0,0,0,.12)}
+.app-shell .card-header,.app-shell .accordion-button{background:#203650!important;color:#eff6ff!important;border-color:#344860!important}
+.app-shell .card-header.bg-dark{background:#203650!important}
+.app-shell .card-body{padding:1.25rem}
+.app-shell .table{--bs-table-bg:transparent;--bs-table-color:#e4edf8;--bs-table-border-color:#32495f;--bs-table-hover-bg:#263d55;--bs-table-hover-color:#fff;color:#e4edf8}
+.app-shell .table thead th{color:#a3b8d0;text-transform:uppercase;letter-spacing:.06em;font-size:var(--fs-xs);font-weight:750}
+.app-shell .table>:not(caption)>*>*{background-color:transparent;color:inherit;border-color:#30455b}
+.app-shell .table .table-danger,.app-shell .table .table-warning,.app-shell .table .table-success{--bs-table-bg:transparent}
+.app-shell .form-control,.app-shell .form-select,.app-shell textarea,.app-shell select{background-color:var(--app-control);color:var(--app-ink);border-color:var(--app-control-border);border-radius:9px}
+.app-shell .form-control:focus,.app-shell .form-select:focus{border-color:var(--app-accent);box-shadow:0 0 0 3px color-mix(in srgb, var(--app-accent) 20%, transparent)}
+.app-shell .form-control::placeholder{color:#8197b1}
+.app-shell .btn{border-radius:9px;font-weight:600;padding:.5rem .85rem}
+.app-shell .btn-primary{background:#347fe0;border-color:#347fe0}
+.app-shell .btn-outline-secondary{border-color:#526983;color:#d7e7f8}
+.app-shell .btn-outline-primary{border-color:#418ddd;color:#86c4ff}
+.app-shell .dropdown-menu{background:#1a2d42;border:1px solid #41566e;box-shadow:0 12px 35px rgba(0,0,0,.35)}
+.app-shell .dropdown-item{color:#d8e8fa}
+.app-shell .dropdown-item:hover,.app-shell .dropdown-item:focus{background:#294760;color:#fff}
+.app-shell .migration-shell{max-width:none}
+.app-shell .migration-context span,.app-shell .migration-state{background:#20384e;border-color:#3c5369;color:#e3f0ff}
+.app-shell .migration-state.is-success{background:#183f36;color:#9ce6c4}
+.app-shell .migration-state.is-danger{background:#512937;color:#ffabb2}
+.app-shell .migration-state.is-warning{background:#513e21;color:#ffdb94}
+.app-shell .migration-state.is-active{background:#244675;color:#9dccff}
+.app-shell footer{display:none}
+.app-shell .alert{border-radius:10px}
+@media (max-width:1199px){.app-shell .app-sidebar{width:195px;flex-basis:195px}.app-shell .app-workspace{padding:22px}}
+@media (max-width:991px){.app-shell .app-frame{flex-direction:column;min-height:calc(100vh - 64px)}.app-shell .app-sidebar{width:100%;flex-basis:auto;border-right:0;border-bottom:1px solid var(--app-line);padding:14px}.app-shell .app-sidebar:not(.show):not(.collapsing){display:none}.app-shell .app-workspace{padding:20px 14px}.app-shell .app-topbar{height:auto;min-height:64px;padding:8px 14px}}
+@media (prefers-reduced-motion:reduce){.app-shell *{transition:none!important}}
+
+/* Primary navigation lives in the sidebar on every screen size. */
+.app-shell .app-utilities{display:flex;align-items:center;gap:1.25rem;flex-wrap:wrap}
+.app-shell .app-utilities .navbar-nav{flex-direction:row;align-items:center;gap:.75rem}
+.app-shell .app-topbar .nav-link{padding:.5rem .25rem}
+.app-shell .app-settings-nav summary{cursor:pointer;list-style:none}
+.app-shell .app-settings-nav summary::-webkit-details-marker{display:none}
+.app-shell .app-settings-chevron{margin-left:auto;transition:transform .15s}
+.app-shell .app-settings-nav[open] .app-settings-chevron{transform:rotate(180deg)}
+.app-shell .app-settings-links{margin:6px 0 6px 25px;padding-left:10px;border-left:1px solid var(--app-line)}
+.app-shell .app-settings-links .app-side-link{padding:9px 12px}
+.app-shell .app-side-link:focus-visible,.app-shell .settings-menu .item:focus-visible{outline:2px solid var(--app-accent);outline-offset:2px}
+
+/* Shared Application Configuration navigation, including Migration. */
+.app-shell .settings-shell{display:grid;grid-template-columns:240px minmax(0,1fr);gap:1rem;align-items:start}
+.app-shell .settings-menu{position:sticky;top:1rem;border:1px solid var(--app-line);border-radius:12px;background:var(--app-panel);padding:.5rem}
+.app-shell .settings-menu .title{font-weight:650;color:var(--app-muted);font-size:var(--fs-sm);margin:.25rem .5rem .5rem}
+.app-shell .settings-menu .item{display:flex;align-items:center;gap:.5rem;padding:.6rem;border-radius:8px;text-decoration:none;color:var(--app-ink)}
+.app-shell .settings-menu .item:hover{background:#203650;color:#fff}
+.app-shell .settings-menu .item.active{background:#234467;color:#fff;box-shadow:inset 3px 0 0 #69b5ff}
+.app-shell .settings-icon{width:1.15rem;text-align:center;color:var(--app-accent)}
+.app-shell .settings-shell .pane{display:none}
+.app-shell .settings-shell .pane.active{display:block}
+.app-shell .settings-shell .section-divider{margin:1.5rem 0;border-color:var(--app-line)}
+
+/* Shared DataTables 1.x theme: Restore, storage and other table views. */
+.app-shell table.dataTable{color:var(--app-ink);border-color:var(--app-line)}
+.app-shell table.dataTable thead th,.app-shell table.dataTable tfoot th{background:#203650;color:var(--app-ink);border-color:var(--app-line)}
+.app-shell table.dataTable tbody tr{background:#182a3e;color:var(--app-ink)}
+.app-shell table.dataTable tbody tr.odd{background:#15263a}
+.app-shell table.dataTable tbody tr>td{border-color:var(--app-line);color:inherit}
+.app-shell table.dataTable tbody tr>td[class*="sorting_"]{background:#203650!important}
+.app-shell table.dataTable tbody tr:hover>td{background:#263d55!important}
+.app-shell table.dataTable tbody tr.selected>td{background:#234467!important}
+.app-shell table.dataTable thead th.sorting,.app-shell table.dataTable thead th.sorting_asc,.app-shell table.dataTable thead th.sorting_desc{background-image:none;position:relative;padding-right:1.7rem}
+.app-shell table.dataTable thead th.sorting::after,.app-shell table.dataTable thead th.sorting_asc::after,.app-shell table.dataTable thead th.sorting_desc::after{position:absolute;right:.5rem;content:"↕";color:var(--app-muted);pointer-events:none}
+.app-shell table.dataTable thead th.sorting_asc::after{content:"↑";color:var(--app-accent)}
+.app-shell table.dataTable thead th.sorting_desc::after{content:"↓";color:var(--app-accent)}
+.app-shell .dataTables_wrapper .dataTables_length,.app-shell .dataTables_wrapper .dataTables_filter,.app-shell .dataTables_wrapper .dataTables_info,.app-shell .dataTables_wrapper .dataTables_paginate{color:var(--app-muted)}
+.app-shell .dataTables_wrapper input,.app-shell .dataTables_wrapper select{background:var(--app-control);color:var(--app-ink);border:1px solid var(--app-control-border);border-radius:8px;padding:.35rem .5rem}
+.app-shell .dataTables_wrapper input:focus-visible,.app-shell .dataTables_wrapper select:focus-visible{outline:2px solid var(--app-accent);outline-offset:2px}
+.app-shell .dataTables_wrapper .dataTables_paginate .paginate_button{color:var(--app-ink)!important;border-radius:8px}
+.app-shell .dataTables_wrapper .dataTables_paginate .paginate_button.current,.app-shell .dataTables_wrapper .dataTables_paginate .paginate_button.current:hover,.app-shell .dataTables_wrapper .dataTables_paginate .paginate_button:hover{background:#234467!important;color:#fff!important;border-color:#418ddd;box-shadow:none}
+.app-shell .dataTables_wrapper .dataTables_paginate .paginate_button.disabled,.app-shell .dataTables_wrapper .dataTables_paginate .paginate_button.disabled:hover{background:transparent!important;color:var(--app-muted)!important;border-color:transparent;box-shadow:none}
+.app-shell .dataTables_wrapper .dataTables_processing{background:var(--app-panel);color:var(--app-ink);border:1px solid var(--app-line)}
+@media (max-width:991px){.app-shell .settings-shell{grid-template-columns:minmax(0,1fr)}.app-shell .settings-menu{position:static}.app-shell .app-utilities{gap:.5rem}.app-shell .app-utilities .navbar-nav{gap:.4rem}}
+
+/* Bootstrap light utility panels and headings occur across existing views. */
+.app-shell .bg-light,.app-shell .bg-white{background-color:var(--app-panel)!important;color:var(--app-ink)!important}
+.app-shell .bg-light .text-dark,.app-shell .bg-white .text-dark{color:var(--app-ink)!important}
+.app-shell .table-light{--bs-table-bg:#203650;--bs-table-striped-bg:#243a52;--bs-table-striped-color:#e6edf7;--bs-table-active-bg:#294760;--bs-table-active-color:#fff;--bs-table-hover-bg:#263d55;--bs-table-hover-color:#fff;color:var(--app-ink);border-color:var(--app-line)}
+.app-shell .border{border-color:var(--app-line)!important}
+.app-shell .app-chart-panel{background:var(--app-panel)}
+
+/* Workspace / Jobs: same compact, dark card/table design as Migration. */
+.app-shell .jobs-panel{min-width:0;overflow:hidden}
+.app-shell .jobs-panel-header{padding:1rem 1.25rem}
+.app-shell .jobs-panel-header h2{font-size:var(--fs-lg);font-weight:700}
+.app-shell .jobs-filters .form-select{width:auto;min-width:155px}
+.app-shell .jobs-filters .form-control{width:230px;max-width:100%}
+.app-shell .jobs-table-toolbar{background:#17293d;border-bottom:1px solid var(--app-line)}
+.app-shell .jobs-table-scroll{width:100%;overflow-x:auto}
+.app-shell .jobs-table{min-width:930px;--bs-table-bg:transparent;--bs-table-hover-bg:#263d55;--bs-table-hover-color:#fff}
+.app-shell .jobs-table thead th{position:relative;white-space:nowrap;padding:.8rem .9rem;background:#203650!important;vertical-align:middle}
+.app-shell .jobs-table thead th[data-column]{cursor:pointer;padding-right:1.65rem}
+.app-shell .jobs-table thead th[data-column]::after{content:"↕";position:absolute;right:.5rem;color:var(--app-muted)}
+.app-shell .jobs-table thead th[aria-sort="ascending"]::after{content:"↑";color:var(--app-accent)}
+.app-shell .jobs-table thead th[aria-sort="descending"]::after{content:"↓";color:var(--app-accent)}
+.app-shell .jobs-table thead th[data-column]:focus-visible{outline:2px solid var(--app-accent);outline-offset:-3px}
+.app-shell .jobs-table tbody td{padding:.75rem .9rem;vertical-align:middle}
+.app-shell .jobs-table tbody tr:nth-child(even)>td{background-color:#14263a}
+.app-shell .jobs-table tbody tr:hover>td{background-color:#263d55}
+.app-shell .jobs-table tbody tr td:first-child{border-left:3px solid transparent}
+.app-shell .jobs-table tbody tr.jobs-row-completed td:first-child{border-left-color:#4cc69b}
+.app-shell .jobs-table tbody tr.jobs-row-failed td:first-child{border-left-color:#f27c89}
+.app-shell .jobs-table tbody tr.jobs-row-warning td:first-child{border-left-color:#efbd72}
+.app-shell .jobs-table tbody tr.jobs-row-running td:first-child{border-left-color:#77baff}
+.app-shell .jobs-table .jobs-cell-ellipsis{display:inline-block;max-width:30ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle}
+.app-shell .jobs-table .jobs-error-text{max-width:36ch}
+.app-shell .jobs-table td:last-child .btn{white-space:nowrap}
+.app-shell .jobs-empty-state{background:var(--app-panel)}
+@media(max-width:767px){
+  .app-shell .jobs-panel-header{align-items:stretch!important}
+  .app-shell .jobs-filters{width:100%}
+  .app-shell .jobs-filters .form-select,.app-shell .jobs-filters .form-control{flex:1 1 170px;width:100%;min-width:0}
+}
+
+
+/* Infra > Snapshots: expanded volumes and their nested snapshot/VM lists.
+   Bootstrap table cells otherwise inherit the parent table's overlay/hover
+   colors and the inner list appears as a different light/dark surface. */
+.app-shell #volumeTree .snapshots-volume-table > tbody > tr.volume-detail-row > td {
+    padding: 0;
+    background: var(--app-panel);
+    color: var(--app-ink);
+    box-shadow: none;
+    border-bottom: 1px solid var(--app-line);
+}
+.app-shell #volumeTree .snapshots-detail-surface {
+    background: var(--app-panel);
+    color: var(--app-ink);
+    border-top: 1px solid var(--app-line);
+}
+.app-shell #volumeTree .snapshots-detail-table {
+    --bs-table-bg: var(--app-panel);
+    --bs-table-color: var(--app-ink);
+    --bs-table-border-color: var(--app-line);
+    --bs-table-hover-bg: color-mix(in srgb, var(--app-accent) 12%, var(--app-panel));
+    --bs-table-hover-color: var(--app-ink);
+    background: var(--app-panel);
+    color: var(--app-ink);
+}
+.app-shell #volumeTree .snapshots-detail-table > :not(caption) > * > * {
+    padding: .6rem .85rem;
+    background-color: var(--app-panel);
+    border-color: var(--app-line);
+    color: var(--app-ink);
+    box-shadow: none;
+}
+.app-shell #volumeTree .snapshots-detail-table > thead > tr > th {
+    background-color: var(--app-side);
+    color: var(--app-muted);
+    font-weight: 750;
+}
+.app-shell #volumeTree .snapshots-detail-table > tbody > tr.snapshot-item:hover > td {
+    background-color: color-mix(in srgb, var(--app-accent) 12%, var(--app-panel));
+}
+.app-shell #volumeTree .snapshots-detail-table .snapshot-name {
+    color: var(--app-accent);
+    overflow-wrap: anywhere;
+    white-space: normal;
+}
+.app-shell #volumeTree .snapshots-detail-table .snapshot-name:hover,
+.app-shell #volumeTree .snapshots-detail-table .snapshot-name:focus-visible {
+    text-decoration: underline !important;
+}
+.app-shell #volumeTree .snapshot-vm-tree,
+.app-shell #volumeTree .snapshot-vm-tree .list-group-item {
+    background: var(--app-panel);
+    border-color: var(--app-line);
+    color: var(--app-ink);
+    box-shadow: none;
+}
+.app-shell #volumeTree .snapshot-vm-tree .vm-header:hover {
+    color: var(--app-accent);
+}
+.app-shell #volumeTree .snapshot-vm-tree .badge {
+    background: var(--app-side) !important;
+    color: var(--app-ink) !important;
+    border: 1px solid var(--app-line);
+}
+@media (max-width: 767px) {
+    .app-shell #volumeTree .snapshots-detail-table > :not(caption) > * > * {
+        padding: .5rem .65rem;
+    }
+}
+
+/* NetApp and Proxmox settings tabs follow the BareProx workspace palette. */
+.app-shell #naTabs,
+.app-shell #hubTabs {
+    border-bottom: 1px solid var(--app-line);
+    gap: .25rem;
+}
+.app-shell #naTabs .nav-link,
+.app-shell #hubTabs .nav-link {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px 9px 0 0;
+    color: var(--app-muted);
+    font-weight: 600;
+    padding: .65rem 1rem;
+}
+.app-shell #naTabs .nav-link:hover,
+.app-shell #hubTabs .nav-link:hover {
+    background: #20334a;
+    border-color: var(--app-line);
+    color: var(--app-ink);
+}
+.app-shell #naTabs .nav-link.active,
+.app-shell #hubTabs .nav-link.active {
+    background: #234467;
+    border-color: #395a7d;
+    border-bottom-color: #69b5ff;
+    color: #fff;
+    box-shadow: inset 0 -2px 0 #69b5ff;
+}
+.app-shell #naTabs .nav-link:focus-visible,
+.app-shell #hubTabs .nav-link:focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 2px;
+}
+.app-shell #naTabs .nav-link:disabled,
+.app-shell #hubTabs .nav-link:disabled {
+    color: #758da9;
+    opacity: .55;
+}
+
+/* Accessible keyboard navigation and font-independent sidebar icons. */
+.app-shell .app-skip-link{position:fixed;top:8px;left:8px;z-index:2000;padding:.65rem 1rem;border:2px solid var(--app-accent);border-radius:.5rem;background:var(--app-panel);color:var(--app-ink);transform:translateY(-180%);text-decoration:none}
+.app-shell .app-skip-link:focus{transform:none;color:var(--app-ink)}
+.app-shell .app-side-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+
+
+/* Shared NetApp and Proxmox infrastructure settings. */
+.infrastructure-settings { color: var(--app-ink); }
+.infrastructure-settings .settings-subtitle,
+.infrastructure-settings :is(.cluster-detail, .controller-detail) { color: var(--app-muted); }
+.infrastructure-settings .settings-inventory { overflow: hidden; }
+.infrastructure-settings .card-header { padding: 1rem 1.25rem; }
+.infrastructure-settings .settings-inventory .table-responsive { margin: 0; }
+.infrastructure-settings .table {
+    color: var(--app-ink);
+    --bs-table-color: var(--app-ink);
+    --bs-table-bg: transparent;
+    --bs-table-hover-color: var(--app-ink);
+    --bs-table-hover-bg: transparent;
+    --bs-table-striped-color: var(--app-ink);
+    --bs-table-striped-bg: transparent;
+}
+.infrastructure-settings .table > :not(caption) > * > * {
+    color: var(--app-ink);
+    background: transparent;
+    box-shadow: none;
+    border-color: var(--app-line);
+    padding: .9rem 1.25rem;
+    vertical-align: middle;
+}
+.infrastructure-settings .table thead th {
+    color: var(--app-muted);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+.infrastructure-settings .table tbody tr:last-child td { border-bottom: 0; }
+.infrastructure-settings .settings-inventory tbody tr:is(.row-link, .cluster-row) { cursor: pointer; }
+.infrastructure-settings .settings-inventory tbody tr:is(.row-link, .cluster-row):hover { background: var(--app-hover); }
+.infrastructure-settings :is(.cluster-name, .controller-name) { font-weight: 650; overflow-wrap: anywhere; }
+.infrastructure-settings :is(.cluster-health, .controller-role),
+.infrastructure-settings .cluster-auth {
+    display: inline-flex;
+    align-items: center;
+    gap: .45rem;
+    color: var(--app-ink);
+    border: 1px solid var(--app-line);
+    border-radius: 2rem;
+    padding: .25rem .65rem;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+.infrastructure-settings :is(.cluster-health, .controller-role)::before {
+    content: "";
+    width: .45rem;
+    height: .45rem;
+    border-radius: 50%;
+    background: var(--app-muted);
+}
+.infrastructure-settings .cluster-health[data-status="success"]::before { background: var(--app-success); }
+.infrastructure-settings .cluster-health[data-status="info"]::before { background: var(--app-accent); }
+.infrastructure-settings .cluster-health[data-status="danger"]::before { background: var(--app-danger); }
+.infrastructure-settings .settings-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.infrastructure-settings .settings-actions form { margin: 0; }
+.infrastructure-settings .settings-empty { padding: 2.5rem 1.25rem !important; text-align: center; }
+.infrastructure-settings #pane-edit .card { height: auto; }
+.infrastructure-settings #pane-edit .card-header { font-weight: 600; }
+.infrastructure-settings #pane-edit .hosts-table code { color: var(--app-ink); }
+.infrastructure-settings .settings-context { border: 1px solid var(--app-line); border-radius: 2rem; padding: .35rem .8rem; color: var(--app-muted); font-size: var(--fs-xs); }
+.infrastructure-settings .controller-role[data-role="primary"]::before { background: var(--app-success); }
+.infrastructure-settings .settings-selection-table > :not(caption) > * > * { padding: .85rem 1.25rem; }
+.infrastructure-settings .settings-selection-table tbody tr:has(input:checked) { background: var(--app-selected, var(--app-hover)); }
+.infrastructure-settings .settings-save-bar { border-top: 1px solid var(--app-line); padding-top: 1rem; }
+.infrastructure-settings .text-muted { color: var(--app-muted) !important; }
+
+
+/* Migration credential and template activity. */
+.migration-activity {
+    color: var(--app-warning) !important;
+    font-weight: 600;
+}
+.migration-activity[aria-busy="true"]::before {
+    content: "";
+    display: inline-block;
+    width: .85em;
+    height: .85em;
+    margin-inline-end: .45rem;
+    vertical-align: -.05em;
+    border: .13em solid currentColor;
+    border-inline-end-color: transparent;
+    border-radius: 50%;
+    animation: migration-activity-spin .8s linear infinite;
+}
+@keyframes migration-activity-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+    .migration-activity[aria-busy="true"]::before { animation: none; }
+}

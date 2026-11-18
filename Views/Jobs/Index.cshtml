@@ -1,34 +1,66 @@
-﻿@model List<BareProx.Models.JobViewModel>
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model List<BareProx.Models.JobViewModel>
 @{
     ViewData["Title"] = "Job Status";
 
     // Initial page size coming from controller (Index + Table both set ViewBag.PageSize)
     var initialPageSize = ViewBag.PageSize as int? ?? 50;
+    var initialJobId = ViewBag.InitialJobId is int requestedJob ? requestedJob : 0;
 }
 
-<h2>Running & Recent Jobs</h2>
+@if (TempData["RestoreError"] is string restoreError)
+{
+    <div class="alert alert-warning" role="alert">@restoreError</div>
+}
 
-<div class="row mb-3">
-    <div class="col-auto">
-        <select id="statusFilter" class="form-select form-select-sm">
-            <option value="">All Statuses</option>
-            <option>Running</option>
-            <option>Completed</option>
-            <option>Failed</option>
-            <option>Cancelled</option>
-        </select>
+<section class="card jobs-panel" aria-labelledby="jobsTitle">
+    <div class="card-header jobs-panel-header d-flex flex-wrap align-items-center justify-content-between gap-3">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <h1 id="jobsTitle" class="mb-0">Running &amp; Recent Jobs</h1>
+            <span id="jobsRefreshStatus" class="small text-muted" role="status" hidden></span>
+        </div>
+        <div class="jobs-filters d-flex flex-wrap align-items-center gap-2">
+            <label for="statusFilter" class="visually-hidden">Filter jobs by status</label>
+            <select id="statusFilter" class="form-select form-select-sm field-sm">
+                <option value="">All Statuses</option>
+                <option>Running</option>
+                <option>Completed</option>
+                <option>Failed</option>
+                <option>Cancelled</option>
+            </select>
+            <label for="searchBox" class="visually-hidden">Search jobs</label>
+            <input id="searchBox"
+                   type="search"
+                   class="form-control form-control-sm field-md"
+                   placeholder="Search jobs…"
+                   autocomplete="off" />
+        </div>
     </div>
-    <div class="col-auto">
-        <input id="searchBox"
-               type="text"
-               class="form-control form-control-sm"
-               placeholder="Search…" />
+    <div id="jobsContainer" class="card-body p-0">
+        @await Html.PartialAsync("_JobsTable", Model)
     </div>
-</div>
-
-<div id="jobsContainer">
-    @await Html.PartialAsync("_JobsTable", Model)
-</div>
+</section>
 
 <!-- Modal shell (once per page) -->
 <div class="modal fade" id="jobDetailsModal" tabindex="-1" aria-labelledby="jobDetailsLabel" aria-hidden="true">
@@ -44,24 +76,128 @@
 </div>
 
 @section Scripts {
-    <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script>
         (function () {
+          const refreshInterval = 2000;
+          const requestTimeout = 15000;
           let currentSort = { col: 'StartedAt', asc: false };
           let refreshTimer = null;
           let debounceT = null;
-          let requestSeq = 0;   // ignore stale AJAX responses
+          let tableRequest = null;
+          let detailsRequest = null;
+          let selectedJobId = null;
+          let detailsHtml = null;
+          const jobsContainer = document.getElementById('jobsContainer');
+          const refreshStatus = document.getElementById('jobsRefreshStatus');
+          const detailsModal = document.getElementById('jobDetailsModal');
+          const detailsBody = detailsModal.querySelector('.modal-body');
+          const detailsLabel = document.getElementById('jobDetailsLabel');
 
           // Track current page size (shared between full page + AJAX)
           let currentPageSize = @initialPageSize;
 
-          function debounce(fn, wait) {
+          function searchChanged() {
             clearTimeout(debounceT);
-            debounceT = setTimeout(fn, wait);
+            tableRequest?.abort();
+            tableRequest = null;
+            debounceT = setTimeout(loadTable, 250);
           }
 
+          async function fetchPartial(url, signal) {
+            const response = await fetch(url, {
+              cache: 'no-store',
+              credentials: 'same-origin',
+              redirect: 'manual',
+              headers: { 'X-Requested-With': 'XMLHttpRequest' },
+              signal
+            });
+            if (!response.ok || !(response.headers.get('content-type') || '').includes('text/html'))
+              throw new Error('Could not load job information.');
+            return response.text();
+          }
+
+          function updateTable(html) {
+            const template = document.createElement('template');
+            template.innerHTML = html;
+            const currentBody = jobsContainer.querySelector('tbody');
+            const nextBody = template.content.querySelector('tbody');
+            const nextCount = template.content.querySelector('[data-job-count]');
+            if (!nextBody || !nextCount) throw new Error('Unexpected jobs response.');
+            if (!currentBody) {
+              jobsContainer.replaceChildren(template.content);
+              return;
+            }
+
+            // Keep the controls and unchanged rows in place between refreshes.
+            const existing = new Map(Array.from(currentBody.rows, row => [row.dataset.jobId, row]));
+            Array.from(nextBody.rows).forEach((nextRow, index) => {
+              const previous = existing.get(nextRow.dataset.jobId);
+              existing.delete(nextRow.dataset.jobId);
+              if (!previous) {
+                currentBody.insertBefore(nextRow, currentBody.rows[index] ?? null);
+                return;
+              }
+              const active = document.activeElement;
+              const focused = previous.contains(active);
+              const moved = currentBody.rows[index] !== previous;
+              const changed = nextRow.className !== previous.className ||
+                Array.from(nextRow.cells).slice(0, -1)
+                  .some((cell, column) => cell.innerHTML !== previous.cells[column].innerHTML);
+              const row = changed ? nextRow : previous;
+              if (changed) previous.replaceWith(row);
+              if (moved) currentBody.insertBefore(row, currentBody.rows[index] ?? null);
+              if (focused && (changed || moved)) {
+                const control = !changed ? active
+                  : active.matches('button[type="submit"]')
+                    ? (row.querySelector('button[type="submit"]') || row.querySelector('.js-job-details'))
+                    : row.querySelector('.js-job-details');
+                control?.focus({ preventScroll: true });
+              }
+            });
+            existing.forEach(row => row.remove());
+            const count = jobsContainer.querySelector('[data-job-count]');
+            if (count.textContent !== nextCount.textContent) count.textContent = nextCount.textContent;
+          }
+
+          function setRefreshStatus(message) {
+            refreshStatus.hidden = false;
+            if (refreshStatus.textContent !== message) refreshStatus.textContent = message;
+          }
+
+          let confirmingCancel = false;
+          let cancellingJob = false;
+          function actionsBusy() {
+            return confirmingCancel || cancellingJob ||
+              !!jobsContainer.querySelector('[aria-label="Job actions"]:hover') ||
+              !!document.activeElement?.closest('#jobsContainer [aria-label="Job actions"]');
+          }
+          jobsContainer.addEventListener('submit', event => {
+            const form = event.target.closest('form[data-cancel-job]');
+            if (!form || event.defaultPrevented) return;
+            if (confirmingCancel || cancellingJob) { event.preventDefault(); return; }
+            confirmingCancel = true;
+            tableRequest?.abort();
+            tableRequest = null;
+            try {
+              const type = (form.dataset.jobType || 'job').toLowerCase();
+              const vm = form.dataset.jobVm;
+              if (!window.confirm('Cancel ' + type + (vm ? ' of ' + vm : '') + '?')) {
+                event.preventDefault();
+                return;
+              }
+              cancellingJob = true;
+            } finally { confirmingCancel = false; }
+          });
+          window.addEventListener('pageshow', () => { cancellingJob = false; });
+
           async function loadTable() {
-            const seq = ++requestSeq;
+            clearTimeout(debounceT);
+            debounceT = null;
+            if (actionsBusy()) return;
+            tableRequest?.abort();
+            const request = new AbortController();
+            tableRequest = request;
+            const timeout = setTimeout(() => request.abort(), requestTimeout);
             const params = $.param({
               status: $('#statusFilter').val(),
               search: $('#searchBox').val().trim(),
@@ -71,17 +207,26 @@
             });
 
             try {
-              const html = await $.get('@Url.Action("Table")' + '?' + params);
-              if (seq !== requestSeq) return; // a newer request finished first
-              $('#jobsContainer').html(html);
-            } catch (e) {
-              // optional: surface an inline error; keeping silent for now
+              const html = await fetchPartial('@Url.Action("Table")' + '?' + params, request.signal);
+              if (tableRequest !== request || actionsBusy()) return;
+              updateTable(html);
+              setRefreshStatus('Live updates');
+              $('#jobsContainer th[data-column]').each(function () {
+                const active = $(this).data('column') === currentSort.col;
+                $(this).attr('aria-sort', active ? (currentSort.asc ? 'ascending' : 'descending') : 'none');
+              });
+            } catch {
+              if (tableRequest === request && !document.hidden)
+                setRefreshStatus('Refresh failed · retrying');
+            } finally {
+              clearTimeout(timeout);
+              if (tableRequest === request) tableRequest = null;
             }
           }
 
           // Filter & search (debounced)
           $('#statusFilter').on('change', loadTable);
-          $('#searchBox').on('input', function () { debounce(loadTable, 250); });
+          $('#searchBox').on('input', searchChanged);
           $('#searchBox').on('keypress', function (e) { if (e.key === 'Enter') loadTable(); });
 
           // Sorting by header click (delegated)
@@ -92,44 +237,70 @@
             loadTable();
           });
 
-          // Handle page size change (delegated, because the table is replaced via AJAX)
+          // Column headers are also sortable from the keyboard.
+          $('#jobsContainer').on('keydown', 'th[data-column]', function (e) {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            $(this).trigger('click');
+          });
+
+          // Keep the selected page size across refreshes.
           $('#jobsContainer').on('change', '#pageSize', function () {
             const val = parseInt(this.value, 10);
             currentPageSize = isNaN(val) ? 50 : val;
             loadTable();
           });
 
-          // Details modal loader (delegated)
-          $('#jobsContainer').on('click', '.js-job-details', async function (e) {
-            const btn = e.currentTarget;
-            const jobId = btn.getAttribute('data-job-id');
-            const modalEl = document.getElementById('jobDetailsModal');
-            const modalBody = modalEl.querySelector('.modal-body');
-
-            btn.disabled = true;
-            modalBody.innerHTML = '<div class="p-4 text-muted">Loading…</div>';
-
+          async function loadDetails() {
+            if (!selectedJobId || detailsRequest) return;
+            const request = new AbortController();
+            detailsRequest = request;
+            const timeout = setTimeout(() => request.abort(), requestTimeout);
             try {
-              const url = '@Url.Action("DetailsModal", "Jobs")' + '?id=' + encodeURIComponent(jobId);
-              const res = await fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-              if (!res.ok) throw new Error('Failed to load details.');
+              const url = '@Url.Action("DetailsModal", "Jobs")' + '?id=' + encodeURIComponent(selectedJobId);
+              const html = await fetchPartial(url, request.signal);
+              if (detailsRequest !== request || html === detailsHtml) return;
+              if (detailsBody.querySelector('.collapsing')) return;
+              const template = document.createElement('template');
+              template.innerHTML = html;
+              const title = template.content.querySelector('[data-job-title]');
+              if (!title) throw new Error('Unexpected job details response.');
 
-              const html = await res.text();
-              modalBody.innerHTML = html;
-
-              // Optional: set modal title from partial hook
-              const titleHook = modalBody.querySelector('[data-job-title]');
-              if (titleHook) {
-                document.getElementById('jobDetailsLabel').textContent = titleHook.getAttribute('data-job-title');
+              const expanded = new Set(Array.from(detailsBody.querySelectorAll('.vm-log-row.show'), row => row.id));
+              const focusedControl = detailsBody.contains(document.activeElement)
+                ? document.activeElement.getAttribute('aria-controls') : null;
+              const scroll = detailsBody.scrollTop;
+              detailsLabel.textContent = title.dataset.jobTitle;
+              detailsBody.replaceChildren(template.content);
+              detailsHtml = html;
+              for (const row of detailsBody.querySelectorAll('.vm-log-row')) {
+                row.classList.toggle('show', expanded.has(row.id));
               }
-
-              bootstrap.Modal.getOrCreateInstance(modalEl).show();
-            } catch (err) {
-              modalBody.innerHTML = `<div class="p-4 text-danger">Could not load details. ${err.message}</div>`;
-              bootstrap.Modal.getOrCreateInstance(modalEl).show();
+              for (const button of detailsBody.querySelectorAll('[aria-controls]')) {
+                const control = button.getAttribute('aria-controls');
+                const open = control === 'all-vm-logs'
+                  ? detailsBody.querySelector('.vm-log-row.show') !== null : expanded.has(control);
+                button.setAttribute('aria-expanded', String(open));
+                button.classList.toggle('collapsed', !open);
+                if (focusedControl === control) button.focus({ preventScroll: true });
+              }
+              detailsBody.scrollTop = scroll;
+            } catch {
+              if (detailsRequest === request && !document.hidden && detailsHtml === null)
+                detailsBody.innerHTML = '<div class="p-4 text-muted">Could not load details. Retrying…</div>';
             } finally {
-              btn.disabled = false;
+              clearTimeout(timeout);
+              if (detailsRequest === request) detailsRequest = null;
             }
+          }
+
+          $('#jobsContainer').on('click', '.js-job-details', function (e) {
+            if (selectedJobId) return;
+            selectedJobId = e.currentTarget.dataset.jobId;
+            detailsLabel.textContent = 'Job details';
+            detailsBody.innerHTML = '<div class="p-4 text-muted">Loading…</div>';
+            bootstrap.Modal.getOrCreateInstance(detailsModal).show(e.currentTarget);
+            loadDetails();
           });
 
           // Copy UPID from the modal (delegated to the whole document)
@@ -144,10 +315,13 @@
             });
           });
 
-          // Pause auto-refresh while details modal is open (so the DOM doesn't jump)
-          const detailsModalEl = document.getElementById('jobDetailsModal');
-          detailsModalEl.addEventListener('show.bs.modal', () => stopAutoRefresh());
-          detailsModalEl.addEventListener('hidden.bs.modal', () => startAutoRefresh());
+          detailsModal.addEventListener('hidden.bs.modal', () => {
+            selectedJobId = null;
+            detailsRequest?.abort();
+            detailsRequest = null;
+            detailsHtml = null;
+            refreshVisibleView();
+          });
 
           // Also pause when the tab is hidden (saves cycles)
           document.addEventListener('visibilitychange', () => {
@@ -155,17 +329,35 @@
           });
 
           function startAutoRefresh() {
-            if (refreshTimer) return;
-            refreshTimer = setInterval(loadTable, 15000);
+            if (refreshTimer || document.hidden) return;
+            refreshVisibleView();
+            refreshTimer = setInterval(refreshVisibleView, refreshInterval);
+          }
+          function refreshVisibleView() {
+            if (document.hidden) return;
+            if (!tableRequest && debounceT === null) loadTable();
+            if (selectedJobId) loadDetails();
           }
           function stopAutoRefresh() {
-            if (!refreshTimer) return;
             clearInterval(refreshTimer);
+            clearTimeout(debounceT);
             refreshTimer = null;
+            debounceT = null;
+            tableRequest?.abort();
+            detailsRequest?.abort();
+            tableRequest = null;
+            detailsRequest = null;
           }
 
-          // Initial load + start auto refresh
-          loadTable();
+          // Deep links from Backup open the existing job-details modal directly.
+          const initialJobId = @initialJobId;
+          if (initialJobId > 0) {
+            selectedJobId = String(initialJobId);
+            detailsLabel.textContent = 'Job details';
+            detailsBody.textContent = 'Loading…';
+            bootstrap.Modal.getOrCreateInstance(detailsModal).show();
+            loadDetails();
+          }
           startAutoRefresh();
         })();
     </script>

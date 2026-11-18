@@ -371,4 +371,7 @@ FodyWeavers.xsd
 /BareProx.csproj.Backup.tmp
 /restore-graph.dg.json
 /download.ps1
-/AGENTS.md
+
+# Customer-provided Red Hat content must remain outside the source tree.
+/wwwroot/downloads/linux/rhel/
+/bareprox-rhel-*-amd64.zip

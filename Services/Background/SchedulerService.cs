@@ -1,7 +1,7 @@
 ﻿/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using BareProx.Controllers;
 using BareProx.Data;
@@ -149,41 +148,62 @@ namespace BareProx.Services.Background
                     var lockRetentionCount = sched.EnableLocking ? sched.LockRetentionCount : null;
                     var lockRetentionUnit = sched.EnableLocking ? sched.LockRetentionUnit : null;
 
-                    _queue.QueueBackgroundWorkItem(async workerToken =>
+                    if (!BackupService.TryReserveSchedule(scheduleId))
                     {
-                        // If host is shutting down, don't start new work
-                        if (workerToken.IsCancellationRequested)
-                            return;
+                        ctrlLogger.LogInformation("Skipping scheduled backup {ScheduleId} for {StorageName}: a run of this schedule is already queued, waiting or running.", scheduleId, storageName);
+                        sched.LastRun = localtime; // Consume this due occurrence.
+                        continue;
+                    }
+                    try
+                    {
+                        _queue.QueueBackgroundWorkItem(async workerToken =>
+                        {
+                            try
+                            {
+                                // If host is shutting down, don't start new work
+                                if (workerToken.IsCancellationRequested)
+                                    return;
 
-                        using var innerScope = _services.CreateScope();
-                        var scopedBackupService = innerScope.ServiceProvider.GetRequiredService<IBackupService>();
+                                using var innerScope = _services.CreateScope();
+                                var scopedBackupService = innerScope.ServiceProvider.GetRequiredService<IBackupService>();
 
-                        // Decouple job token from worker token to avoid phantom "Job was cancelled"
-                        using var jobCts = new CancellationTokenSource();
+                                // Decouple job token from worker token to avoid phantom "Job was cancelled"
+                                using var jobCts = new CancellationTokenSource();
 
-                        await scopedBackupService.StartBackupAsync(
-                            storageName: storageName,
-                            selectedNetappVolumeId: selectedNetappVolumeId,
-                            volumeUuid: volumeUuid,
-                            isApplicationAware: isApplicationAware,
-                            label: label,
-                            clusterId: clusterId,
-                            netappControllerId: controllerId,
-                            retentionCount: retentionCount,
-                            retentionUnit: retentionUnit,
-                            enableIoFreeze: enableIoFreeze,
-                            useProxmoxSnapshot: useProxmoxSnapshot,
-                            withMemory: withMemory,
-                            dontTrySuspend: false,
-                            scheduleId: scheduleId,
-                            replicateToSecondary: replicateToSecondary,
-                            enableLocking: enableLocking,
-                            lockRetentionCount: lockRetentionCount,
-                            lockRetentionUnit: lockRetentionUnit,
-                            excludedVmIds: excludedVmIds.Length == 0 ? null : excludedVmIds,
-                            ct: jobCts.Token
-                        );
-                    });
+                                await scopedBackupService.StartBackupAsync(
+                                    storageName: storageName,
+                                    selectedNetappVolumeId: selectedNetappVolumeId,
+                                    volumeUuid: volumeUuid,
+                                    isApplicationAware: isApplicationAware,
+                                    label: label,
+                                    clusterId: clusterId,
+                                    netappControllerId: controllerId,
+                                    retentionCount: retentionCount,
+                                    retentionUnit: retentionUnit,
+                                    enableIoFreeze: enableIoFreeze,
+                                    useProxmoxSnapshot: useProxmoxSnapshot,
+                                    withMemory: withMemory,
+                                    dontTrySuspend: false,
+                                    scheduleId: scheduleId,
+                                    replicateToSecondary: replicateToSecondary,
+                                    enableLocking: enableLocking,
+                                    lockRetentionCount: lockRetentionCount,
+                                    lockRetentionUnit: lockRetentionUnit,
+                                    excludedVmIds: excludedVmIds.Length == 0 ? null : excludedVmIds,
+                                    ct: jobCts.Token
+                                );
+                            }
+                            finally
+                            {
+                                BackupService.ReleaseSchedule(scheduleId);
+                            }
+                        });
+                    }
+                    catch
+                    {
+                        BackupService.ReleaseSchedule(scheduleId);
+                        throw;
+                    }
 
                     // Mark LastRun when queued (your existing behavior)
                     sched.LastRun = localtime;
@@ -223,8 +243,19 @@ namespace BareProx.Services.Background
                     if (string.IsNullOrWhiteSpace(sched.Frequency))
                         return false;
 
-                    // Parse “8-17” → startHour=8, endHour=17
-                    var parts = sched.Frequency.Split('-', StringSplitOptions.RemoveEmptyEntries);
+                    // Hourly schedules use "8-17" (legacy, every day) or
+                    // "8-17|Mon,Wed,Fri" for selected weekdays.
+                    var hourlyParts = sched.Frequency.Split('|', 2, StringSplitOptions.TrimEntries);
+                    if (hourlyParts.Length > 1)
+                    {
+                        var activeDays = hourlyParts[1].Split(',',
+                            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                        if (activeDays.Length == 0 ||
+                            !activeDays.Contains(currentDay, StringComparer.OrdinalIgnoreCase))
+                            return false;
+                    }
+
+                    var parts = hourlyParts[0].Split('-', StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length != 2
                         || !int.TryParse(parts[0], out var startHour)
                         || !int.TryParse(parts[1], out var endHour))

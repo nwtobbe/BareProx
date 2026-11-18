@@ -1,0 +1,152 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Services.Logging.SystemLogOptions
+@using Serilog.Events
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    var canSaveLogSettings = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.SettingsManage)).Succeeded;
+    ViewData["Title"] = "System Logs";
+    var levelsBySeverity = Enum.GetValues<LogEventLevel>().OrderByDescending(level => level);
+}
+
+<div class="settings-shell">
+    <partial name="_ApplicationSettingsMenu" model="@("logs")" />
+
+    <section class="system-logs-page" aria-labelledby="systemLogsTitle">
+        <h1 class="mb-3" id="systemLogsTitle">System Logs</h1>
+
+        @if (TempData["SystemLogSaved"] is string saved)
+        {
+            <div class="alert alert-success" role="status">@saved</div>
+        }
+        @if (TempData["SystemLogError"] is string error)
+        {
+            <div class="alert alert-danger" role="alert">@error</div>
+        }
+
+        <div class="card mb-3">
+            <div class="card-header"><h2 class="h6 mb-0">Logging settings</h2></div>
+            <form class="card-body" asp-controller="SystemLogs" asp-action="SaveSettings" method="post" asp-antiforgery="true">
+                <fieldset disabled="@(!canSaveLogSettings)">
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label class="form-label" for="outputMinimumLevel">Default log level</label>
+                            <select class="form-select form-select-sm w-auto" id="outputMinimumLevel" name="outputMinimumLevel"
+                                    aria-describedby="outputMinimumLevelHelp">
+                                @foreach (var level in levelsBySeverity)
+                                {
+                                    var label = level == LogEventLevel.Verbose ? "All levels (includes Trace)" : level + " and above";
+                                    <option value="@level" selected="@(level.ToString() == Model.OutputMinimumLevel)">@label</option>
+                                }
+                            </select>
+                            <div class="form-text" id="outputMinimumLevelHelp">Applies immediately to new entries in the console and rolling log files. Operator audit and process lifecycle entries are always recorded.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label" for="minimumLevel">Default viewer level</label>
+                            <select class="form-select form-select-sm w-auto" id="minimumLevel" name="minimumLevel"
+                                    aria-describedby="minimumLevelHelp">
+                                @foreach (var level in levelsBySeverity)
+                                {
+                                    var label = level == LogEventLevel.Verbose ? "All levels (includes Trace)" : level + " and above";
+                                    <option value="@level" selected="@(level.ToString() == Model.MinimumLevel)">@label</option>
+                                }
+                            </select>
+                            <div class="form-text" id="minimumLevelHelp">Sets the starting filter for the live log, including recent diagnostics kept in memory.</div>
+                        </div>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" id="includeExceptionStackTraces"
+                               name="includeExceptionStackTraces" value="true" checked="@Model.IncludeExceptionStackTraces" />
+                        <label class="form-check-label" for="includeExceptionStackTraces">Include exception stack traces</label>
+                    </div>
+                    <button class="btn btn-primary btn-sm" type="submit">Save logging settings</button>
+                </fieldset>
+            </form>
+        </div>
+
+        <div class="card mb-3" id="systemLogViewer" data-live-url="@Url.Action("Live", "SystemLogs")">
+            <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <h2 class="h6 mb-0">Live log</h2>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="small text-muted" id="systemLogStatus" role="status">Connecting…</span>
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="systemLogToggle"
+                            aria-controls="systemLogEntries">Pause</button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="row g-2 align-items-end mb-3">
+                    <div class="col-lg-4 col-sm-6">
+                        <label class="form-label" for="systemLogSearch">Search logs</label>
+                        <input class="form-control form-control-sm field-md" id="systemLogSearch" type="search"
+                               maxlength="160" autocomplete="off" />
+                    </div>
+                    <div class="col-lg-3 col-sm-6">
+                        <label class="form-label" for="systemLogSource">Service</label>
+                        <select class="form-select form-select-sm field-sm" id="systemLogSource">
+                            <option value="">All services</option>
+                        </select>
+                    </div>
+                    <div class="col-lg-2 col-sm-6">
+                        <label class="form-label" for="systemLogCategory">Category</label>
+                        <select class="form-select form-select-sm field-sm" id="systemLogCategory">
+                            <option value="">All categories</option>
+                            <option value="Migration">Migration journal</option>
+                            <option value="HttpApi">HTTP API calls</option>
+                            <option value="Audit">Operator audit</option>
+                        </select>
+                    </div>
+                    <div class="col-lg-3 col-sm-6">
+                        <label class="form-label" for="systemLogFilter">Minimum visible level</label>
+                        <select class="form-select form-select-sm field-sm" id="systemLogFilter">
+                            @foreach (var level in levelsBySeverity)
+                            {
+                                var label = level == LogEventLevel.Verbose ? "All levels (includes Trace)" : level + " and above";
+                                <option value="@level" selected="@(level.ToString() == Model.MinimumLevel)">@label</option>
+                            }
+                        </select>
+                    </div>
+                </div>
+                <p class="small text-muted mb-2">Starts with the latest 200 matching events. Rolling logs are in <code>/config/Logs</code>.</p>
+                <div class="system-log-scroll border rounded" tabindex="0" aria-label="System log entries">
+                    <table class="table table-sm align-top mb-0">
+                        <thead>
+                            <tr>
+                                <th scope="col">Time</th>
+                                <th scope="col">Level</th>
+                                <th scope="col">Service</th>
+                                <th scope="col">Message</th>
+                            </tr>
+                        </thead>
+                        <tbody id="systemLogEntries">
+                            <tr><td colspan="4" class="text-muted">Waiting for entries…</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+
+@section Scripts {
+    <script src="~/js/system-logs.js" asp-append-version="true"></script>
+}

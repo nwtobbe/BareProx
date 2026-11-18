@@ -1,112 +1,151 @@
-﻿@model BareProx.Models.RestoreFormViewModel
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+
+@model BareProx.Models.RestoreFormViewModel
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService RbacAuthorization
 
 @{
     ViewData["Title"] = "Restore VM Options";
+    var canStartRestore = (await RbacAuthorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.BackupRestore)).Succeeded;
 }
 
-<h2>Restore VM</h2>
+<h1>Restore VM</h1>
 
-<form asp-controller="Restore" asp-action="PerformRestore" method="post" novalidate>
-    @* carry these values through *@
-    <input type="hidden" asp-for="BackupId" />
-    <input type="hidden" asp-for="ClusterId" />
-    <input type="hidden" asp-for="ControllerId" />
-    <input type="hidden" asp-for="Target" />
-    <input type="hidden" asp-for="OriginalConfig" />
-    <input type="hidden" asp-for="OriginalHostAddress" />
-    <input type="hidden" asp-for="OriginalHostName" />
+<form asp-controller="Restore" asp-action="PerformRestore" method="post" class="card form-content-width" novalidate>
+    <div class="card-body">
+        @* carry these values through *@
+        <input type="hidden" asp-for="BackupId" />
+        <input type="hidden" asp-for="ClusterId" />
+        <input type="hidden" asp-for="ControllerId" />
+        <input type="hidden" asp-for="Target" />
 
-    @* expose whether Proxmox snapshot was used *@
-    <input type="hidden" asp-for="UsedProxmoxSnapshot" />
+        @* expose whether Proxmox snapshot was used *@
+        <input type="hidden" asp-for="UsedProxmoxSnapshot" />
 
-    @* vmstate carried as bool (rendered as "true"/"false") *@
-    <input type="hidden" asp-for="VmState" id="vmstate" />
+        @* vmstate carried as bool (rendered as "true"/"false") *@
+        <input type="hidden" asp-for="VmState" id="vmstate" />
 
-    <div class="mb-3">
-        <label class="form-label">Original VM ID</label>
-        <input type="text" class="form-control" asp-for="VmId" readonly />
-    </div>
+        @* Read-only identity values still bind through hidden fields for the existing POST. *@
+        <input type="hidden" asp-for="VmId" />
+        <input type="hidden" asp-for="VmName" />
+        <input type="hidden" asp-for="SnapshotName" />
+        <input type="hidden" asp-for="VolumeName" />
+        <dl class="row g-2 mb-4" aria-label="Backup source details">
+            <dt class="col-12 col-md-4">Original VM ID</dt>
+            <dd class="col-12 col-md-8 mb-0">@Model.VmId</dd>
+            <dt class="col-12 col-md-4">Original VM name</dt>
+            <dd class="col-12 col-md-8 mb-0">@Model.VmName</dd>
+            <dt class="col-12 col-md-4">Snapshot</dt>
+            <dd class="col-12 col-md-8 mb-0 text-break">@Model.SnapshotName</dd>
+            <dt class="col-12 col-md-4">Volume</dt>
+            <dd class="col-12 col-md-8 mb-0 text-break">@Model.VolumeName</dd>
+        </dl>
 
-    <div class="mb-3">
-        <label class="form-label">Original VM Name</label>
-        <input type="text" class="form-control" asp-for="VmName" readonly />
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Snapshot</label>
-        <input type="text" class="form-control" asp-for="SnapshotName" readonly />
-    </div>
-
-    <div class="mb-3">
-        <label class="form-label">Volume</label>
-        <input type="text" class="form-control" asp-for="VolumeName" readonly />
-    </div>
-
-    <div class="mb-3">
-        <label asp-for="HostAddress" class="form-label">Target Host</label>
-        <select asp-for="HostAddress" class="form-select" asp-items="Model.HostOptions">
-            <option value="">-- select a host --</option>
-        </select>
-        <span asp-validation-for="HostAddress" class="text-danger"></span>
-    </div>
-
-    <div class="mb-3">
-        <label asp-for="RestoreType" class="form-label">Restore Type</label>
-        <select asp-for="RestoreType" class="form-select" id="restoreType">
-            <option value="CreateNew">Create as New VM</option>
-            <option value="ReplaceOriginal">Replace Existing VM</option>
-        </select>
-    </div>
-
-    @* Shown only for CreateNew *@
-    <div class="mb-3" id="newVmNameGroup">
-        <label asp-for="NewVmName" class="form-label">New VM Name</label>
-        <input type="text" class="form-control" asp-for="NewVmName" />
-        <span asp-validation-for="NewVmName" class="text-danger"></span>
-    </div>
-
-    @* Rollback Snapshot only if backup used a Proxmox snapshot *@
-    @if (Model.UsedProxmoxSnapshot)
-    {
-        <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" asp-for="RollbackSnapshot" id="rollbackSnapshot" />
-            <label class="form-check-label" asp-for="RollbackSnapshot">
-                Rollback snapshot
-            </label>
+        <div class="mb-3">
+            <label asp-for="HostAddress" class="form-label">Target Host</label>
+            <select asp-for="HostAddress" class="form-select field-md" asp-items="Model.HostOptions">
+                <option value="">-- select a host --</option>
+            </select>
+            <span asp-validation-for="HostAddress" class="text-danger"></span>
         </div>
 
-        @* Warning: shown if vmstate == true AND rollback is checked *@
-        <div id="vmstateWarning" class="alert alert-warning py-2 d-none">
-            <strong>Warning:</strong> This backup includes VM memory state. Rolling back can
-            restore RAM and device state to POWERED ON, which may reintroduce in-flight application data or time-sensitive state.
+        <div class="mb-3">
+            <label asp-for="RestoreType" class="form-label">Restore Type</label>
+            <select asp-for="RestoreType" class="form-select field-md" id="restoreType">
+                <option value="CreateNew">Create as New VM</option>
+                <option value="ReplaceOriginal">Restore Original VM ID (replace only if verified)</option>
+            </select>
         </div>
-    }
 
-    @* CreateNew-only extras *@
-    <div id="createNewExtras" style="display:none">
-        <div class="form-check mb-2">
-            <input class="form-check-input" type="checkbox" asp-for="GenerateNewMacAddresses" id="genMacs" checked/>
-            <label class="form-check-label" asp-for="GenerateNewMacAddresses">
-                Generate new MAC addresses
-            </label>
+        <div id="replaceConfirmation" class="alert alert-warning d-none">
+            <p>BareProx first checks the entire Proxmox cluster and compares the existing VM configuration with the saved backup. If the original VM is missing, it recreates the VM using its original VMID without deleting another VM. If it exists and matches, it is stopped on its current node and restored on the selected target host, even if it has moved since the backup. A reused VMID or uncertain identity blocks the restore.</p>
+            <div class="form-check">
+                <input class="form-check-input" asp-for="ConfirmReplace" />
+                <label class="form-check-label" asp-for="ConfirmReplace">I confirm restoring the original VMID and replacing its VM only if the identity is verified.</label>
+            </div>
         </div>
+
+        @* Shown only for CreateNew *@
+        <div class="mb-3" id="newVmIdGroup">
+            <label asp-for="NewVmId" class="form-label">New VM ID</label>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <input asp-for="NewVmId" type="number" min="100" max="999999999" step="1" inputmode="numeric"
+                       class="form-control field-md" aria-describedby="newVmIdStatus" />
+                <button type="button" id="suggestNewVmId" class="btn btn-outline-secondary" disabled="@(!canStartRestore)">Suggest ID</button>
+            </div>
+            <div id="newVmIdStatus" class="form-text" aria-live="polite"></div>
+            <span asp-validation-for="NewVmId" class="text-danger"></span>
+        </div>
+        <div class="mb-3" id="newVmNameGroup">
+            <label asp-for="NewVmName" class="form-label">New VM Name</label>
+            <input type="text" class="form-control field-md" asp-for="NewVmName" />
+            <span asp-validation-for="NewVmName" class="text-danger"></span>
+        </div>
+
+        @* Rollback Snapshot only if backup used a Proxmox snapshot *@
+        @if (Model.UsedProxmoxSnapshot)
+        {
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" asp-for="RollbackSnapshot" id="rollbackSnapshot" />
+                <label class="form-check-label" asp-for="RollbackSnapshot">
+                    Rollback snapshot
+                </label>
+            </div>
+
+            @* Warning: shown if vmstate == true AND rollback is checked *@
+            <div id="vmstateWarning" class="alert alert-warning py-2 d-none">
+                <strong>Warning:</strong> This backup includes VM memory state. Rolling back can
+                restore RAM and device state to POWERED ON, which may reintroduce in-flight application data or time-sensitive state.
+            </div>
+        }
+
+        @* CreateNew-only extras *@
+        <div id="createNewExtras" style="display:none">
+            <div class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" asp-for="GenerateNewMacAddresses" id="genMacs" checked/>
+                <label class="form-check-label" asp-for="GenerateNewMacAddresses">
+                    Generate new MAC addresses
+                </label>
+            </div>
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" asp-for="GenerateNewUuid" id="genUuid" checked/>
+                <label class="form-check-label" asp-for="GenerateNewUuid">
+                    Generate new UUID
+                </label>
+            </div>
+        </div>
+
         <div class="form-check mb-3">
-            <input class="form-check-input" type="checkbox" asp-for="GenerateNewUuid" id="genUuid" checked/>
-            <label class="form-check-label" asp-for="GenerateNewUuid">
-                Generate new UUID
+            <input class="form-check-input" type="checkbox" asp-for="StartDisconnected" />
+            <label class="form-check-label" asp-for="StartDisconnected">
+                Start Disconnected from Network
             </label>
         </div>
-    </div>
 
-    <div class="form-check mb-3">
-        <input class="form-check-input" type="checkbox" asp-for="StartDisconnected" />
-        <label class="form-check-label" asp-for="StartDisconnected">
-            Start Disconnected from Network
-        </label>
+        <button type="submit" name="submit" value="Start" class="btn btn-success" id="startRestore" data-can-restore="@(canStartRestore ? "true" : "false")" disabled="@(!canStartRestore)">Start Restore</button>
+        <button type="button" class="btn btn-secondary" onclick="window.location='@Url.Action("Index", "Restore")'">Cancel</button>
     </div>
-
-    <button type="submit" name="submit" value="Start" class="btn btn-success">Start Restore</button>
-    <button type="button" class="btn btn-secondary" onclick="window.location='@Url.Action("Index", "Restore")'">Cancel</button>
 </form>
 
 @section Scripts {
@@ -117,6 +156,95 @@
             const createNewExtras = document.getElementById('createNewExtras');
             const newVmNameInput  = document.querySelector('input[name="NewVmName"]');
             const originalVmName  = document.querySelector('input[name="VmName"]').value;
+            const replaceConfirmation = document.getElementById('replaceConfirmation');
+            const confirmReplace = document.getElementById('ConfirmReplace');
+            const idGroup = document.getElementById('newVmIdGroup');
+            const idInput = document.getElementById('NewVmId');
+            const idStatus = document.getElementById('newVmIdStatus');
+            const hostSelect = document.getElementById('HostAddress');
+            const start = document.getElementById('startRestore');
+            const suggest = document.getElementById('suggestNewVmId');
+            const canRestore = start.dataset.canRestore === 'true';
+            const clusterId = document.querySelector('input[name="ClusterId"]').value;
+            let checkVersion = 0;
+            let checkTimer;
+            let checkAbort;
+            let validId = false;
+            let submitting = false;
+            const restoreForm = start.form;
+            restoreForm.addEventListener("submit", event => {
+                if (event.defaultPrevented) return;
+                if (submitting || start.disabled) { event.preventDefault(); return; }
+                submitting = true;
+                start.disabled = true;
+                start.textContent = "Starting restore…";
+            });
+            window.addEventListener("pageshow", () => {
+                submitting = false;
+                start.textContent = "Start Restore";
+                updateStart();
+            });
+
+            function updateStart() {
+                start.disabled = submitting || !canRestore || (restoreTypeSel.value === 'CreateNew' && !validId);
+            }
+
+            function invalidateId(message) {
+                checkVersion++;
+                clearTimeout(checkTimer);
+                if (checkAbort) checkAbort.abort();
+                validId = false;
+                idStatus.textContent = message || '';
+                idStatus.classList.remove('text-success', 'text-danger');
+                updateStart();
+            }
+
+            async function checkId(useSuggestion) {
+                invalidateId('');
+                if (!canRestore || restoreTypeSel.value !== 'CreateNew') return;
+                if (!hostSelect.value) {
+                    idStatus.textContent = 'Select a target host first.';
+                    return;
+                }
+                const value = idInput.value;
+                if (!useSuggestion && (!/^\d+$/.test(value) || Number(value) < 100 || Number(value) > 999999999)) {
+                    idStatus.textContent = 'Enter a VMID between 100 and 999999999.';
+                    idStatus.classList.add('text-danger');
+                    return;
+                }
+                const version = checkVersion;
+                checkAbort = new AbortController();
+                idStatus.textContent = useSuggestion ? 'Finding an available VMID…' : 'Checking VMID…';
+                const params = new URLSearchParams({ clusterId, hostAddress: hostSelect.value,
+                    backupId: document.querySelector('input[name="BackupId"]').value,
+                    target: document.querySelector('input[name="Target"]').value });
+                if (!useSuggestion) params.set('vmid', value);
+                try {
+                    const response = await fetch('@Url.Action("CheckNewVmid", "Restore")' + '?' + params,
+                        { cache: 'no-store', signal: checkAbort.signal });
+                    if (!response.ok) throw new Error('VMID check failed');
+                    const data = await response.json();
+                    if (version !== checkVersion) return;
+                    validId = data.available === true && (useSuggestion || Number(value) === data.vmid);
+                    if (validId && useSuggestion) idInput.value = data.vmid;
+                    idStatus.textContent = data.message || 'VMID availability could not be verified.';
+                    idStatus.classList.add(validId ? 'text-success' : 'text-danger');
+                } catch (error) {
+                    if (version !== checkVersion) return;
+                    idStatus.textContent = 'VMID availability could not be verified. Retry.';
+                    idStatus.classList.add('text-danger');
+                }
+                updateStart();
+            }
+
+            idInput.addEventListener('input', () => {
+                invalidateId('Checking VMID…');
+                checkTimer = setTimeout(() => checkId(false), 350);
+            });
+            suggest.addEventListener('click', () => checkId(true));
+            hostSelect.addEventListener('change', () => {
+                if (restoreTypeSel.value === 'CreateNew') checkId(!idInput.value);
+            });
 
             const rollbackChk     = document.getElementById('rollbackSnapshot');
             const vmstateHidden   = document.getElementById('vmstate'); // "true"/"false" string
@@ -128,10 +256,17 @@
 
                 // Show/hide "New VM Name"
                 vmNameGroup.style.display = isReplace ? 'none' : 'block';
-                newVmNameInput.value      = isReplace ? originalVmName : '';
+                if (isReplace) newVmNameInput.value = originalVmName;
+                else if (newVmNameInput.value === originalVmName) newVmNameInput.value = '';
+                idGroup.style.display = isReplace ? 'none' : 'block';
+                idInput.disabled = isReplace;
+                if (isCreateNew) checkId(!idInput.value);
+                else invalidateId('');
 
                 // Show/hide CreateNew-only extras (MAC/UUID)
                 createNewExtras.style.display = isCreateNew ? 'block' : 'none';
+                replaceConfirmation.classList.toggle('d-none', isCreateNew);
+                if (isCreateNew) confirmReplace.checked = false;
             }
 
             function toggleVmstateWarning() {

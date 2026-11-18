@@ -1,5 +1,118 @@
-﻿@model List<BackupSchedule>
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
 
-<h2>Backup Dashboard</h2>
+@model BareProx.Models.BackupDashboardViewModel
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    ViewData["Title"] = "Backup";
+    var canManage = (await Authorization.AuthorizeAsync(
+        User, resource: null, policyName: BareProxPermissions.BackupManage)).Succeeded;
+    var next = Model.NextSchedule;
+    var nextIn = next?.NextRunLocal - Model.NowLocal;
+    var countdown = nextIn is null ? "" :
+        nextIn.Value.TotalMinutes < 1 ? "in less than a minute" :
+        nextIn.Value.TotalMinutes < 60 ? $"in {Math.Ceiling(nextIn.Value.TotalMinutes):0} min" :
+        nextIn.Value.TotalHours < 24 ? $"in {Math.Floor(nextIn.Value.TotalHours):0} hr" :
+        $"in {Math.Floor(nextIn.Value.TotalDays):0} d";
+}
+<div class="backup-dashboard">
+    <header class="backup-dashboard-heading d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
+        <div>
+            <h1 class="mb-1">Backup</h1>
+            <p class="backup-dashboard-muted mb-0">Schedule health and protected workloads</p>
+        </div>
+        @if (canManage)
+        {
+            <a asp-controller="Backup" asp-action="CreateSchedule" class="btn btn-primary">
+                <span aria-hidden="true">+</span> Create schedule
+            </a>
+        }
+    </header>
 
-<partial name="_BackupSchedules" model="Model" />
+    <section aria-label="Backup overview" class="row row-cols-1 row-cols-md-2 row-cols-xl-4 g-2 mb-3">
+        <div class="col">
+            <article class="card backup-dashboard-stat h-100">
+                <div class="card-body">
+                    <h2 class="backup-dashboard-stat-label">Schedules</h2>
+                    <p class="backup-dashboard-stat-value mb-1">@Model.ActiveCount <span class="backup-dashboard-stat-sub">of @Model.Schedules.Count active</span></p>
+                    <p class="backup-dashboard-muted mb-0">@Model.PausedCount paused</p>
+                </div>
+            </article>
+        </div>
+        <div class="col">
+            <article class="card backup-dashboard-stat h-100">
+                <div class="card-body">
+                    <h2 class="backup-dashboard-stat-label">Last 24 hours</h2>
+                    <p class="backup-dashboard-stat-value mb-1">@Model.Runs24h <span class="backup-dashboard-stat-sub">backup runs</span></p>
+                    <div class="d-flex flex-wrap gap-3 backup-dashboard-stat-meta">
+                        <span class="backup-dashboard-success">@Model.Succeeded24h succeeded</span>
+                        <span class="backup-dashboard-warning">@Model.Warnings24h warnings</span>
+                        <span class="backup-dashboard-danger">@Model.Failed24h failed</span>
+                        @if (Model.Running24h > 0) { <span>@Model.Running24h running/pending</span> }
+                    </div>
+                </div>
+            </article>
+        </div>
+        <div class="col">
+            <article class="card backup-dashboard-stat h-100">
+                <div class="card-body">
+                    <h2 class="backup-dashboard-stat-label">Next run</h2>
+                    @if (next is not null && next.NextRunLocal.HasValue)
+                    {
+                        <p class="backup-dashboard-stat-value mb-1">@next.NextRunLocal.Value.ToString("ddd d MMM HH:mm", System.Globalization.CultureInfo.InvariantCulture)</p>
+                        <p class="backup-dashboard-muted mb-0"><strong>@next.Schedule.Name</strong> · @countdown</p>
+                    }
+                    else
+                    {
+                        <p class="backup-dashboard-stat-value mb-1">Not scheduled</p>
+                        <p class="backup-dashboard-muted mb-0">No active schedule with a valid upcoming run.</p>
+                    }
+                </div>
+            </article>
+        </div>
+        <div class="col">
+            <article class="card backup-dashboard-stat h-100">
+                <div class="card-body">
+                    <h2 class="backup-dashboard-stat-label">Protected VMs</h2>
+                    @if (Model.InventoryAvailable)
+                    {
+                        <p class="backup-dashboard-stat-value mb-1">@Model.CoveredVms <span class="backup-dashboard-stat-sub">of @Model.TotalVms VMs covered</span></p>
+                        <p class="backup-dashboard-muted mb-1">@Model.ExcludedSelections exclusion selections in active schedules</p>
+                    }
+                    else
+                    {
+                        <p class="backup-dashboard-stat-value mb-1">Unavailable</p>
+                        <p class="backup-dashboard-muted mb-1">VM inventory could not be read.</p>
+                    }
+                    <p class="backup-dashboard-muted mb-0">@Model.TrackedSnapshots tracked snapshots · @Model.LockingSchedules schedules with locking enabled</p>
+                </div>
+            </article>
+        </div>
+    </section>
+
+    <partial name="_BackupSchedules" model="Model" />
+</div>
+
+@section Scripts {
+    <script src="~/js/backup-dashboard.js" asp-append-version="true"></script>
+}

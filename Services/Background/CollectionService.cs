@@ -1,4 +1,4 @@
-﻿/*
+/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
  * Copyright (C) 2025-2026 Tobias Modig
@@ -26,12 +26,15 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using BareProx.Data;
 using BareProx.Models;
 using BareProx.Services;
 using BareProx.Services.Proxmox;
 using BareProx.Services.Proxmox.Ops;
 using BareProx.Services.Netapp;
+using BareProx.Services.Migration.OntapNative.Contracts;
+using BareProx.Services.Notifications;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -45,26 +48,52 @@ namespace BareProx.Services.Background
         private readonly IQueryDbFactory _qdbf;
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<CollectionService> _logger;
+        private readonly SystemAlertService _alerts;
+        private readonly ProxmoxDatastoreUsageCache _datastoreUsageCache;
+        private sealed record HostMetrics(double? CpuPercent, double? MemoryPercent,
+            long? UptimeSeconds, string Detail, DateTime ObservedUtc);
+        private readonly ConcurrentDictionary<(int ClusterId, int HostId), HostMetrics> _recentHostMetrics = new();
+        private readonly ConcurrentDictionary<(int ClusterId, int HostId), string> _hostProbeErrors = new();
+        // A bounded signal hands confirmed cluster membership to the metrics
+        // worker, avoiding an empty startup pass and a full-minute delay.
+        private readonly SemaphoreSlim _hostMetricsWake = new(0, 1);
+        private readonly SemaphoreSlim _snapMirrorRefresh = new(1, 1);
+        private int _initialMetricsRefreshRequested;
+        // Remember only recently confirmed HA maintenance so an offline node can
+        // show its last observed HA context without claiming the outage's cause.
+        private readonly ConcurrentDictionary<(int ClusterId, int HostId), (string Label, DateTime ObservedUtc)>
+            _recentHaMaintenance = new();
+        private static readonly TimeSpan HaEvidenceLookback = TimeSpan.FromMinutes(30);
 
         public CollectionService(
             IDbFactory dbf,
             IQueryDbFactory qdbf,
             IServiceScopeFactory scopeFactory,
-            ILogger<CollectionService> logger)
+            ILogger<CollectionService> logger,
+            SystemAlertService alerts,
+            ProxmoxDatastoreUsageCache datastoreUsageCache)
         {
             _dbf = dbf;
             _qdbf = qdbf;
             _scopeFactory = scopeFactory;
             _logger = logger;
+            _alerts = alerts;
+            _datastoreUsageCache = datastoreUsageCache;
         }
 
         // Cadences
-        private static readonly TimeSpan LoopSleep = TimeSpan.FromMinutes(2);
-        private static readonly TimeSpan ClusterStatusCadence = TimeSpan.FromMinutes(2);
+        // Check due tasks each minute so the five-minute snapshot scan does not
+        // drift to a six-minute period on the old two-minute loop.
+        private static readonly TimeSpan LoopSleep = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan ClusterStatusCadence = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan HostMetricsCadence = TimeSpan.FromMinutes(1);
+        private static readonly TimeSpan DatastoreUsageCadence = TimeSpan.FromMinutes(2);
+        private static readonly TimeSpan SnapMirrorRefreshCadence = TimeSpan.FromMinutes(2);
         private static readonly TimeSpan SelectedVolumeRefreshCadence = TimeSpan.FromHours(1);
 
         private static readonly TimeSpan VmInventoryCadence = TimeSpan.FromMinutes(5);   // Proxmox VMs + storage + VM disks
         private static readonly TimeSpan InfraInventoryCadence = TimeSpan.FromHours(24);  // NetApp volumes + replication + mapping
+        private static readonly TimeSpan SnapshotReconcileCadence = TimeSpan.FromMinutes(5); // Confirm ONTAP snapshot existence
 
         // =====================================================================
         // Background loop
@@ -73,15 +102,17 @@ namespace BareProx.Services.Background
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
             var nextSelectedVolumeUpdate = DateTime.UtcNow;
-            var nextClusterStatusCheck = DateTime.UtcNow;
+            var nextSnapMirrorRefresh = DateTime.UtcNow;
 
             var nextVmInventory = DateTime.UtcNow;   // every 5 min
             var nextInfraInventory = DateTime.UtcNow; // every 24 hours
+            var nextSnapshotReconcile = DateTime.UtcNow;
 
             try
             {
                 // seed the snapshot tracker once on startup so Janitor doesn't wait too long
                 await TrackNetappSnapshotsAsync(stoppingToken);
+                nextSnapshotReconcile = DateTime.UtcNow.Add(SnapshotReconcileCadence);
 
                 // mark ready in the query DB metadata (Janitor checks this)
                 await using var qdb0 = await _qdbf.CreateAsync(stoppingToken);
@@ -92,61 +123,423 @@ namespace BareProx.Services.Background
                 _logger.LogWarning(ex, "CollectionService: initial snapshot tracker seed failed (will retry on cadence).");
             }
 
-            while (!stoppingToken.IsCancellationRequested)
+            // Health probes run independently every 10 seconds. Slower inventory,
+            // snapshot and SnapMirror jobs must not delay node/reboot detection.
+            using var healthStop = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            var healthMonitor = RunClusterStatusMonitorAsync(healthStop.Token);
+            var metricsMonitor = RunHostMetricsMonitorAsync(healthStop.Token);
+            var datastoreMonitor = RunDatastoreMonitorAsync(healthStop.Token);
+            var tokenPolicyMonitor = RunTokenPolicyMonitorAsync(healthStop.Token);
+            try
             {
-                try
+                while (!stoppingToken.IsCancellationRequested)
                 {
-                    // Refresh SnapMirror relations + policies
-                    await RefreshSnapMirrorStateAsync(stoppingToken);
-
-                    // Update selected volumes hourly (legacy compatibility)
-                    if (DateTime.UtcNow >= nextSelectedVolumeUpdate)
+                    try
                     {
-                        using var scope = _scopeFactory.CreateScope();
-                        var volumes = scope.ServiceProvider.GetRequiredService<INetappVolumeService>();
-                        await volumes.UpdateAllSelectedVolumesAsync(stoppingToken);
-                        nextSelectedVolumeUpdate = DateTime.UtcNow.Add(SelectedVolumeRefreshCadence);
+                        // Run snapshot reconciliation independently of 24-hour infrastructure refresh.
+                        // Failures never establish absence and do not block other inventory tasks.
+                        if (DateTime.UtcNow >= nextSnapshotReconcile)
+                        {
+                            try
+                            {
+                                await TrackNetappSnapshotsAsync(stoppingToken);
+                            }
+                            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { throw; }
+                            catch (Exception ex)
+                            {
+                                _logger.LogWarning(ex, "Five-minute ONTAP snapshot reconciliation failed; no absence inferred.");
+                            }
+                            finally
+                            {
+                                nextSnapshotReconcile = DateTime.UtcNow.Add(SnapshotReconcileCadence);
+                            }
+                        }
+
+                        // Preserve the previous two-minute SnapMirror refresh cadence
+                        // even though the scheduler now wakes every minute.
+                        if (DateTime.UtcNow >= nextSnapMirrorRefresh)
+                        {
+                            await RefreshSnapMirrorStateAsync(stoppingToken);
+                            nextSnapMirrorRefresh = DateTime.UtcNow.Add(SnapMirrorRefreshCadence);
+                        }
+
+                        // Update selected volumes hourly (legacy compatibility)
+                        if (DateTime.UtcNow >= nextSelectedVolumeUpdate)
+                        {
+                            using var scope = _scopeFactory.CreateScope();
+                            var volumes = scope.ServiceProvider.GetRequiredService<INetappVolumeService>();
+                            await volumes.UpdateAllSelectedVolumesAsync(stoppingToken);
+                            nextSelectedVolumeUpdate = DateTime.UtcNow.Add(SelectedVolumeRefreshCadence);
+                        }
+
+                        // VM-side inventory every 5 minutes
+                        if (DateTime.UtcNow >= nextVmInventory)
+                        {
+                            await SyncInventoryVmSideAsync(stoppingToken);
+                            nextVmInventory = DateTime.UtcNow.Add(VmInventoryCadence);
+                        }
+
+                        // Infra-side inventory every 24 hours
+                        if (DateTime.UtcNow >= nextInfraInventory)
+                        {
+                            await SyncInventoryInfraSideAsync(stoppingToken);
+
+                            // enforce retention after we’ve refreshed infra state
+                            await EnforceSnapshotRetentionAsync(stoppingToken);
+
+                            nextInfraInventory = DateTime.UtcNow.Add(InfraInventoryCadence);
+                        }
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        break; // graceful shutdown
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Error in CollectionService loop.");
                     }
 
-                    // Cluster/host health every 2 minutes
-                    if (DateTime.UtcNow >= nextClusterStatusCheck)
-                    {
-                        await CheckProxmoxClusterAndHostsStatusAsync(stoppingToken);
-                        nextClusterStatusCheck = DateTime.UtcNow.Add(ClusterStatusCadence);
-                    }
-
-                    // VM-side inventory every 5 minutes
-                    if (DateTime.UtcNow >= nextVmInventory)
-                    {
-                        await SyncInventoryVmSideAsync(stoppingToken);
-                        nextVmInventory = DateTime.UtcNow.Add(VmInventoryCadence);
-                    }
-
-                    // Infra-side inventory every 24 hours
-                    if (DateTime.UtcNow >= nextInfraInventory)
-                    {
-                        await SyncInventoryInfraSideAsync(stoppingToken);
-
-                        // enforce retention after we’ve refreshed infra state
-                        await EnforceSnapshotRetentionAsync(stoppingToken);
-
-                        nextInfraInventory = DateTime.UtcNow.Add(InfraInventoryCadence);
-                    }
+                    await Task.Delay(LoopSleep, stoppingToken);
                 }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    break; // graceful shutdown
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Error in CollectionService loop.");
-                }
-
-                await Task.Delay(LoopSleep, stoppingToken);
+            }
+            finally
+            {
+                healthStop.Cancel();
+                await Task.WhenAll(healthMonitor, metricsMonitor, datastoreMonitor, tokenPolicyMonitor);
             }
         }
 
+        // Check the policy independently of the ten-second health monitor.
+        // Warn once per distinct policy conflict, without rotating credentials
+        // or changing the cluster's authentication mode.
+        private async Task RunTokenPolicyMonitorAsync(CancellationToken ct)
+        {
+            var previous = new Dictionary<int, string>();
+            using var timer = new PeriodicTimer(TimeSpan.FromMinutes(30));
+            try
+            {
+                do
+                {
+                    try
+                    {
+                        using var scope = _scopeFactory.CreateScope();
+                        var auth = scope.ServiceProvider.GetRequiredService<
+                            BareProx.Services.Proxmox.Authentication.IProxmoxAuthenticator>();
+                        await using var db = await _dbf.CreateAsync(ct);
+                        var clusters = await db.ProxmoxClusters.AsNoTracking()
+                            .Where(c => c.UseApiToken).OrderBy(c => c.Id)
+                            .Select(c => new { c.Id, c.Name }).ToListAsync(ct);
+                        foreach (var id in previous.Keys.Except(clusters.Select(c => c.Id)).ToArray())
+                            previous.Remove(id);
+                        foreach (var cluster in clusters)
+                        {
+                            var status = await auth.GetApiTokenPolicyAsync(cluster.Id, ct);
+                            if (string.IsNullOrWhiteSpace(status.Warning))
+                            {
+                                if (previous.Remove(cluster.Id))
+                                    _logger.LogInformation("Proxmox API token policy warning cleared for cluster {Cluster}.", cluster.Name);
+                                continue;
+                            }
+                            if (!previous.TryGetValue(cluster.Id, out var old) || old != status.Warning)
+                            {
+                                previous[cluster.Id] = status.Warning;
+                                _logger.LogWarning("Proxmox API token policy for cluster {Cluster}: {Warning}",
+                                    cluster.Name, status.Warning);
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                    catch (Exception error)
+                    {
+                        _logger.LogWarning("Proxmox API token policy monitor could not complete ({ErrorType}).", error.GetType().Name);
+                    }
+                }
+                while (await timer.WaitForNextTickAsync(ct));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
 
+        private async Task RunClusterStatusMonitorAsync(CancellationToken ct)
+        {
+            // PeriodicTimer coalesces ticks if a probe takes longer than ten
+            // seconds. Never overlap a previous health check with a new one.
+            using var timer = new PeriodicTimer(ClusterStatusCadence);
+            try
+            {
+                do
+                {
+                    try
+                    {
+                        await CheckProxmoxClusterAndHostsStatusAsync(ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Proxmox cluster status check failed.");
+                    }
+                }
+                while (await timer.WaitForNextTickAsync(ct));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+
+
+        // Cluster membership and HA remain on the fast 10-second path.
+        // Individual node metrics are fetched separately at a bounded rate.
+        private void RequestHostMetricsRefresh()
+        {
+            // A single outstanding wake-up is sufficient, even if multiple
+            // hosts rejoin at the same time.
+            try { _hostMetricsWake.Release(); }
+            catch (SemaphoreFullException) { }
+        }
+
+        private async Task RunHostMetricsMonitorAsync(CancellationToken ct)
+        {
+            try
+            {
+                // Wait for real cluster membership, rather than immediately
+                // skipping every node on startup and sleeping for a minute.
+                await _hostMetricsWake.WaitAsync(ct);
+                while (!ct.IsCancellationRequested)
+                {
+                    try { await RefreshHostMetricsAsync(ct); }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning("Proxmox host metrics refresh failed ({ErrorType}).",
+                            ex.GetType().Name);
+                    }
+
+                    // Normal 60-second cadence, or an earlier refresh when
+                    // cluster membership confirms that a node came back online.
+                    await _hostMetricsWake.WaitAsync(HostMetricsCadence, ct);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+
+        private async Task RunDatastoreMonitorAsync(CancellationToken ct)
+        {
+            using var timer = new PeriodicTimer(DatastoreUsageCadence);
+            try
+            {
+                do
+                {
+                    try
+                    {
+                        using var scope = _scopeFactory.CreateScope();
+                        await scope.ServiceProvider.GetRequiredService<DatastoreHistoryService>()
+                            .CollectAsync(ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning("Proxmox datastore background sample failed ({ErrorType}).",
+                            ex.GetType().Name);
+                    }
+                }
+                while (await timer.WaitForNextTickAsync(ct));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        }
+
+        private void MarkHostProbeFailure(int clusterId, int hostId, string node, string reason)
+        {
+            var key = (clusterId, hostId);
+            if (_hostProbeErrors.TryGetValue(key, out var previous) &&
+                string.Equals(previous, reason, StringComparison.Ordinal))
+                return;
+            _hostProbeErrors[key] = reason;
+            _logger.LogWarning("Proxmox node {Node} status probe: {Reason}", node, reason);
+        }
+
+        private async Task RefreshHostMetricsAsync(CancellationToken ct)
+        {
+            await using var main = await _dbf.CreateAsync(ct);
+            var clusters = await main.ProxmoxClusters.Include(c => c.Hosts)
+                .AsNoTracking().ToListAsync(ct);
+            await using var query = await _qdbf.CreateAsync(ct);
+            var onlineRows = await query.InventoryHostStatuses.AsNoTracking()
+                .Select(h => new { h.ClusterId, h.HostId, h.IsOnline, h.LastStatus, h.LastCheckedUtc })
+                .ToListAsync(ct);
+            var known = onlineRows.ToDictionary(h => (h.ClusterId, h.HostId));
+            using var scope = _scopeFactory.CreateScope();
+            var ops = scope.ServiceProvider.GetRequiredService<IProxmoxOpsService>();
+            var clusterSampled = new HashSet<(int ClusterId, int HostId)>();
+            // Proxmox publishes all node CPU, memory and uptime values in a
+            // single cluster-wide response. Prefer that to 50 node API calls.
+            // Per-node status is retained as a bounded fallback if unavailable.
+            foreach (var cluster in clusters)
+            {
+                var eligible = cluster.Hosts.Where(host =>
+                {
+                    var key = (cluster.Id, host.Id);
+                    if (!known.TryGetValue(key, out var state)) return false;
+                    var now = DateTime.UtcNow;
+                    return state.IsOnline &&
+                        state.LastStatus is ("online" or "maintenance" or "maintenance-requested") &&
+                        state.LastCheckedUtc <= now &&
+                        now - state.LastCheckedUtc <= TimeSpan.FromSeconds(45);
+                }).ToArray();
+                if (eligible.Length == 0) continue;
+
+                // Prefer a normal-online peer; an online maintenance peer is
+                // also valid. Try at most two, then bounded per-node fallback.
+                var peers = eligible.OrderBy(host =>
+                    known[(cluster.Id, host.Id)].LastStatus == "online" ? 0 : 1).Take(2);
+                foreach (var peer in peers)
+                {
+                    try
+                    {
+                        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                        var url = $"https://{peer.HostAddress}:8006/api2/json/cluster/resources?type=node";
+                        using var response = await ops.SendWithRefreshAsync(
+                            cluster, HttpMethod.Get, url, null, deadline.Token);
+                        using var document = JsonDocument.Parse(
+                            await response.Content.ReadAsStringAsync(deadline.Token));
+                        if (!document.RootElement.TryGetProperty("data", out var resources) ||
+                            resources.ValueKind != JsonValueKind.Array)
+                            continue;
+
+                        foreach (var item in resources.EnumerateArray())
+                        {
+                            if (item.ValueKind != JsonValueKind.Object ||
+                                !item.TryGetProperty("type", out var type) ||
+                                type.ValueKind != JsonValueKind.String ||
+                                !string.Equals(type.GetString(), "node", StringComparison.OrdinalIgnoreCase) ||
+                                !item.TryGetProperty("node", out var nodeValue) ||
+                                nodeValue.ValueKind != JsonValueKind.String)
+                                continue;
+                            var nodeName = nodeValue.GetString();
+                            if (string.IsNullOrWhiteSpace(nodeName)) continue;
+                            if (item.TryGetProperty("status", out var statusValue) &&
+                                statusValue.ValueKind == JsonValueKind.String &&
+                                !string.Equals(statusValue.GetString(), "online", StringComparison.OrdinalIgnoreCase))
+                                continue;
+                            var host = eligible.FirstOrDefault(h =>
+                                string.Equals(h.Hostname, nodeName, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(h.HostAddress, nodeName, StringComparison.OrdinalIgnoreCase));
+                            if (host is null) continue;
+
+                            double? cpu = item.TryGetProperty("cpu", out var cpuValue) &&
+                                cpuValue.ValueKind == JsonValueKind.Number
+                                    ? Math.Round(cpuValue.GetDouble() * 100.0, 1) : null;
+                            double? memory = null;
+                            if (item.TryGetProperty("mem", out var usedValue) &&
+                                usedValue.ValueKind == JsonValueKind.Number &&
+                                usedValue.TryGetInt64(out var usedBytes) &&
+                                item.TryGetProperty("maxmem", out var maxValue) &&
+                                maxValue.ValueKind == JsonValueKind.Number &&
+                                maxValue.TryGetInt64(out var maxBytes) &&
+                                maxBytes > 0 && usedBytes >= 0)
+                                memory = Math.Round(usedBytes * 100.0 / maxBytes, 1);
+                            long? uptime = item.TryGetProperty("uptime", out var uptimeValue) &&
+                                uptimeValue.ValueKind == JsonValueKind.Number &&
+                                uptimeValue.TryGetInt64(out var seconds) && seconds >= 0
+                                    ? seconds : null;
+                            if (cpu is null && memory is null && uptime is null) continue;
+
+                            var key = (cluster.Id, host.Id);
+                            _recentHostMetrics[key] = new HostMetrics(
+                                cpu, memory, uptime, "Cluster node metrics sampled", DateTime.UtcNow);
+                            _hostProbeErrors.TryRemove(key, out _);
+                            clusterSampled.Add(key);
+                        }
+                        // A valid but partial response still allows targeted
+                        // fallback for nodes whose metrics were omitted.
+                        if (clusterSampled.Any(key => key.ClusterId == cluster.Id))
+                            break;
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception error)
+                    {
+                        // The bounded per-node fallback handles transient API
+                        // gaps. Avoid transport exception stacks in system log.
+                        _logger.LogDebug("Cluster node metrics unavailable for {Cluster}: {Error}",
+                            cluster.Name, error.GetType().Name);
+                    }
+                }
+            }
+
+            using var limit = new SemaphoreSlim(6);
+            await Task.WhenAll(clusters.SelectMany(cluster => cluster.Hosts.Select(async host =>
+            {
+                var key = (cluster.Id, host.Id);
+                var node = string.IsNullOrWhiteSpace(host.Hostname) ? host.HostAddress : host.Hostname;
+                if (clusterSampled.Contains(key))
+                    return; // cluster-wide data has already refreshed this host
+                // Let the 10-second cluster/HA collector confirm a host's
+                // return. Never send per-node metrics probes to a node that
+                // is offline, unknown, or whose membership evidence is stale.
+                // Confirmed-online HA maintenance remains eligible.
+                var now = DateTime.UtcNow;
+                if (!known.TryGetValue(key, out var current) ||
+                    !current.IsOnline ||
+                    current.LastStatus is not ("online" or "maintenance" or "maintenance-requested") ||
+                    current.LastCheckedUtc > now ||
+                    now - current.LastCheckedUtc > TimeSpan.FromSeconds(45))
+                {
+                    if (current is not null && !current.IsOnline)
+                    {
+                        _recentHostMetrics.TryRemove(key, out _);
+                        _hostProbeErrors.TryRemove(key, out _);
+                    }
+                    return;
+                }
+
+                await limit.WaitAsync(ct);
+                try
+                {
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(8));
+                    var url = $"https://{host.HostAddress}:8006/api2/json/nodes/{Uri.EscapeDataString(node)}/status";
+                    using var response = await ops.SendWithRefreshAsync(
+                        cluster, HttpMethod.Get, url, null, deadline.Token);
+                    using var document = JsonDocument.Parse(
+                        await response.Content.ReadAsStringAsync(deadline.Token));
+                    if (!document.RootElement.TryGetProperty("data", out var data) ||
+                        data.ValueKind != JsonValueKind.Object)
+                        throw new JsonException("Missing node status.");
+
+                    double? cpu = data.TryGetProperty("cpu", out var cpuValue) &&
+                        cpuValue.ValueKind == JsonValueKind.Number
+                            ? Math.Round(cpuValue.GetDouble() * 100.0, 1) : null;
+                    double? memory = null;
+                    if (data.TryGetProperty("memory", out var mem) && mem.ValueKind == JsonValueKind.Object)
+                    {
+                        var total = mem.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number &&
+                            t.TryGetInt64(out var totalBytes) ? totalBytes : 0L;
+                        var used = mem.TryGetProperty("used", out var u) && u.ValueKind == JsonValueKind.Number &&
+                            u.TryGetInt64(out var usedBytes) ? usedBytes : 0L;
+                        if (total > 0 && used >= 0)
+                            memory = Math.Round(used * 100.0 / total, 1);
+                    }
+                    long? uptime = data.TryGetProperty("uptime", out var up) &&
+                        up.ValueKind == JsonValueKind.Number &&
+                        up.TryGetInt64(out var seconds) && seconds >= 0 ? seconds : null;
+                    _recentHostMetrics[key] = new HostMetrics(cpu, memory, uptime,
+                        "Host metrics sampled", DateTime.UtcNow);
+                    _hostProbeErrors.TryRemove(key, out _);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (OperationCanceledException)
+                {
+                    MarkHostProbeFailure(cluster.Id, host.Id, node, "timed out");
+                }
+                catch (Exception ex)
+                {
+                    var reason = ex is HttpRequestException ? "API unavailable" :
+                        ex is JsonException ? "invalid API response" : ex.GetType().Name;
+                    MarkHostProbeFailure(cluster.Id, host.Id, node, reason);
+                }
+                finally { limit.Release(); }
+            })));
+        }
 
         // =====================================================================
         // Public API (for controllers/services)
@@ -197,7 +590,7 @@ namespace BareProx.Services.Background
                 {
                     var fetchedPolicy = await netappSnapmirrorService.SnapMirrorPolicyGet(
                         pair.DestinationControllerId,
-                        pair.PolicyUuid!);
+                        pair.PolicyUuid!, ct);
 
                     if (fetchedPolicy == null)
                         continue;
@@ -240,6 +633,7 @@ namespace BareProx.Services.Background
                     if (changed)
                         await db.SaveChangesAsync(ct);
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex,
@@ -289,6 +683,165 @@ namespace BareProx.Services.Background
         // Proxmox cluster + host status (updated 20251110)
         // =====================================================================
 
+        // HA maintenance is a cluster-wide, read-only state, not proof of why
+        // a host stopped responding. Prefer manager_status: older Proxmox
+        // releases expose the requested state and LRM mode there rather than
+        // as independent fields in status/current.
+        private static async Task<IReadOnlyDictionary<string, string>?> ReadHaNodeMaintenanceAsync(
+            ProxmoxCluster cluster, IReadOnlyDictionary<string, bool> nodeStates,
+            IProxmoxOpsService ops, ILogger logger, CancellationToken ct)
+        {
+            if (cluster.Hosts is null) return null;
+
+            static string StringField(JsonElement item, string property) =>
+                item.ValueKind == JsonValueKind.Object &&
+                item.TryGetProperty(property, out var value) &&
+                value.ValueKind == JsonValueKind.String
+                    ? value.GetString() ?? string.Empty : string.Empty;
+
+            static bool TrueValue(JsonElement value) => value.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.Number => value.TryGetInt32(out var number) && number == 1,
+                JsonValueKind.String => value.GetString() is "1" or "true" or "True",
+                _ => false
+            };
+
+            static Dictionary<string, string>? FromManagerStatus(JsonElement root)
+            {
+                if (!root.TryGetProperty("data", out var data) ||
+                    data.ValueKind != JsonValueKind.Object ||
+                    !data.TryGetProperty("manager_status", out var manager) ||
+                    manager.ValueKind != JsonValueKind.Object)
+                    return null;
+
+                var maintenance = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var recognized = false;
+                if (manager.TryGetProperty("node_status", out var states) &&
+                    states.ValueKind == JsonValueKind.Object)
+                {
+                    recognized = true;
+                    foreach (var node in states.EnumerateObject())
+                        if (node.Value.ValueKind == JsonValueKind.String &&
+                            node.Value.GetString()?.Equals("maintenance", StringComparison.OrdinalIgnoreCase) == true)
+                            maintenance[node.Name] = "HA maintenance mode reported";
+                }
+
+                if (data.TryGetProperty("lrm_status", out var lrms) &&
+                    lrms.ValueKind == JsonValueKind.Object)
+                {
+                    recognized = true;
+                    foreach (var node in lrms.EnumerateObject())
+                        if (node.Value.ValueKind == JsonValueKind.Object &&
+                            (StringField(node.Value, "mode").Equals("maintenance", StringComparison.OrdinalIgnoreCase) ||
+                             StringField(node.Value, "state").Equals("maintenance", StringComparison.OrdinalIgnoreCase)))
+                            maintenance[node.Name] = "HA maintenance mode reported";
+                }
+
+                if (manager.TryGetProperty("node_request", out var requests) &&
+                    requests.ValueKind == JsonValueKind.Object)
+                {
+                    recognized = true;
+                    foreach (var node in requests.EnumerateObject())
+                    {
+                        if (node.Value.ValueKind != JsonValueKind.Object ||
+                            !node.Value.TryGetProperty("maintenance", out var requested) ||
+                            !TrueValue(requested))
+                            continue;
+                        if (!maintenance.ContainsKey(node.Name))
+                            maintenance[node.Name] = "HA maintenance requested";
+                    }
+                }
+
+                // A missing/unsupported HA schema must not clear confirmed
+                // maintenance or trigger a false recovery notification.
+                return recognized ? maintenance : null;
+            }
+
+            static Dictionary<string, string>? FromCurrentStatus(JsonElement root)
+            {
+                if (!root.TryGetProperty("data", out var data) ||
+                    data.ValueKind != JsonValueKind.Array)
+                    return null;
+
+                var maintenance = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var item in data.EnumerateArray())
+                {
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var id = StringField(item, "id");
+                    if (!id.StartsWith("lrm:", StringComparison.OrdinalIgnoreCase)) continue;
+                    var node = StringField(item, "node");
+                    if (string.IsNullOrWhiteSpace(node)) node = id[4..];
+                    node = node.Trim();
+                    if (node.Length == 0) continue;
+
+                    // Proxmox encodes LRM maintenance in a formatted status
+                    // string, e.g. "l-prox3 (maintenance mode, watchdog...)",
+                    // not the bare string "maintenance mode".
+                    var status = StringField(item, "status");
+                    var active = status.Contains("maintenance mode", StringComparison.OrdinalIgnoreCase) ||
+                        status.Equals("maintenance", StringComparison.OrdinalIgnoreCase) ||
+                        StringField(item, "lrm_mode").Equals("maintenance", StringComparison.OrdinalIgnoreCase);
+                    var requested = item.TryGetProperty("maintenance-requested", out var request) &&
+                        TrueValue(request);
+                    if (active)
+                        maintenance[node] = "HA maintenance mode reported";
+                    else if (requested)
+                        maintenance[node] = "HA maintenance requested";
+                }
+
+                return maintenance;
+            }
+
+            var onlineHosts = cluster.Hosts.Where(host =>
+                nodeStates.TryGetValue(
+                    string.IsNullOrWhiteSpace(host.Hostname) ? host.HostAddress : host.Hostname,
+                    out var online) && online).Take(2);
+
+            foreach (var host in onlineHosts)
+            {
+                try
+                {
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                    var url = $"https://{host.HostAddress}:8006/api2/json/cluster/ha/status/manager_status";
+                    using var response = await ops.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, deadline.Token);
+                    using var document = JsonDocument.Parse(
+                        await response.Content.ReadAsStringAsync(deadline.Token));
+                    var result = FromManagerStatus(document.RootElement);
+                    if (result is not null) return result;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception error)
+                {
+                    logger.LogDebug("Proxmox structured HA status unavailable for cluster {ClusterId}: {ErrorType}",
+                        cluster.Id, error.GetType().Name);
+                }
+
+                // Fallback for older/unavailable manager-status responses. This
+                // endpoint supplies an LRM status string with the node prefix.
+                try
+                {
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                    var url = $"https://{host.HostAddress}:8006/api2/json/cluster/ha/status/current";
+                    using var response = await ops.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, deadline.Token);
+                    using var document = JsonDocument.Parse(
+                        await response.Content.ReadAsStringAsync(deadline.Token));
+                    var result = FromCurrentStatus(document.RootElement);
+                    if (result is not null) return result;
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception error)
+                {
+                    logger.LogDebug("Proxmox HA status unavailable for cluster {ClusterId}: {ErrorType}",
+                        cluster.Id, error.GetType().Name);
+                }
+            }
+
+            return null;
+        }
+
         private async Task CheckProxmoxClusterAndHostsStatusAsync(CancellationToken ct)
         {
             // -------- Read clusters from MAIN DB (source of truth) --------
@@ -302,6 +855,13 @@ namespace BareProx.Services.Background
             await using var qdb = await _qdbf.CreateAsync(ct);
             var now = DateTime.UtcNow;
 
+            // Bounded in-process evidence: do not perpetuate a maintenance claim
+            // when Proxmox stops reporting it, including after cluster recovery.
+            foreach (var observed in _recentHaMaintenance)
+                if (now < observed.Value.ObservedUtc ||
+                    now - observed.Value.ObservedUtc > HaEvidenceLookback)
+                    _recentHaMaintenance.TryRemove(observed.Key, out _);
+
             foreach (var cluster in clusters)
             {
                 try
@@ -310,110 +870,105 @@ namespace BareProx.Services.Background
                     var proxmoxService = scope.ServiceProvider.GetRequiredService<ProxmoxService>();
                     var proxOps = scope.ServiceProvider.GetRequiredService<IProxmoxOpsService>();
 
-                    var (quorate, onlineCount, totalCount, hostStates, _) =
+                    var (quorate, onlineCount, totalCount, hostStates, summary) =
                         await proxmoxService.GetClusterStatusAsync(cluster, ct);
+                    var reachable = hostStates.Count > 0;
+                    var haMaintenance = reachable
+                        ? await ReadHaNodeMaintenanceAsync(cluster, hostStates, proxOps, _logger, ct)
+                        : null;
 
                     var perNodeSnippets = new List<string>();
                     var hostRows = new List<InventoryHostStatus>();
 
-                    foreach (var host in cluster.Hosts)
+                    foreach (var host in cluster.Hosts ?? Array.Empty<ProxmoxHost>())
                     {
                         var node = string.IsNullOrWhiteSpace(host.Hostname) ? host.HostAddress : host.Hostname!;
-                        var key = host.Hostname ?? host.HostAddress;
-                        var isOnline = hostStates.TryGetValue(key, out var up) && up;
+                        var reported = hostStates.TryGetValue(node, out var isOnline);
+                        string nodeSummary = "Node status unavailable";
+                        double? cpuPct = null;
+                        double? memPct = null;
+                        long? uptime = null;
+                        int? enabledStorageCount = null;
+                        int? activeStorageCount = null;
 
-                        // Default summary if offline
-                        string nodeSummary = "API offline/unreachable";
-
-                        if (isOnline)
+                        if (reported && isOnline)
                         {
-                            using var nodeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                            nodeCts.CancelAfter(TimeSpan.FromSeconds(8));
-
-                            double? cpuPct = null;
-                            double? memPct = null;
-                            long? uptime = null;
-
-                            // ---- /nodes/{node}/status ----
-                            try
+                            var metricsKey = (cluster.Id, host.Id);
+                            // Sample timestamps can be newer than "now",
+                            // which was captured before the cluster API call.
+                            // Never reject an otherwise valid concurrent update
+                            // just because the metrics collector completed later.
+                            if (_recentHostMetrics.TryGetValue(metricsKey, out var metrics) &&
+                                metrics.ObservedUtc <= DateTime.UtcNow.AddSeconds(5) &&
+                                DateTime.UtcNow - metrics.ObservedUtc <= TimeSpan.FromMinutes(10))
                             {
-                                var url = $"https://{host.HostAddress}:8006/api2/json/nodes/{Uri.EscapeDataString(node)}/status";
-                                var resp = await proxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, nodeCts.Token);
-                                var json = await resp.Content.ReadAsStringAsync(nodeCts.Token);
-
-                                using var doc = JsonDocument.Parse(json);
-                                if (doc.RootElement.TryGetProperty("data", out var data))
-                                {
-                                    if (data.TryGetProperty("cpu", out var cpu) && cpu.ValueKind == JsonValueKind.Number)
-                                        cpuPct = Math.Round(cpu.GetDouble() * 100.0, 1);
-
-                                    if (data.TryGetProperty("memory", out var mem) && mem.ValueKind == JsonValueKind.Object)
-                                    {
-                                        long tot = mem.TryGetProperty("total", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetInt64() : 0;
-                                        long used = mem.TryGetProperty("used", out var u) && u.ValueKind == JsonValueKind.Number ? u.GetInt64() : 0;
-                                        if (tot > 0) memPct = Math.Round(used * 100.0 / tot, 1);
-                                    }
-
-                                    if (data.TryGetProperty("uptime", out var upSecs) && upSecs.ValueKind == JsonValueKind.Number)
-                                        uptime = upSecs.GetInt64();
-                                }
+                                cpuPct = metrics.CpuPercent;
+                                memPct = metrics.MemoryPercent;
+                                uptime = metrics.UptimeSeconds;
+                                var age = DateTime.UtcNow - metrics.ObservedUtc;
+                                // Details are for exceptions and stale samples;
+                                // success and all metric values have own columns.
+                                nodeSummary = age > TimeSpan.FromMinutes(2)
+                                    ? $"Host metrics stale ({Math.Ceiling(age.TotalMinutes):0} min old)"
+                                    : string.Empty;
+                                if (_hostProbeErrors.TryGetValue(metricsKey, out var probeFailure))
+                                    nodeSummary += (nodeSummary.Length > 0 ? "; " : "") +
+                                        $"latest metrics poll {probeFailure}";
                             }
-                            catch (Exception ex)
+                            else
                             {
-                                _logger.LogDebug(ex, "Node status fetch failed for {Node}", node);
+                                nodeSummary = _hostProbeErrors.TryGetValue(metricsKey, out var probeFailure)
+                                    ? $"Host metrics unavailable ({probeFailure})"
+                                    : "Awaiting first host metrics sample";
                             }
 
-                            // ---- /nodes/{node}/storage ----
-                            int storTotal = 0, storActive = 0, storDisabled = 0, storErrorish = 0;
-                            try
+                            var storageSnapshot = _datastoreUsageCache.Current;
+                            if (storageSnapshot is not null &&
+                                DateTimeOffset.UtcNow - storageSnapshot.SampledAtUtc <= TimeSpan.FromMinutes(5) &&
+                                storageSnapshot.Result.HostStorageCounts.TryGetValue(metricsKey, out var counts))
                             {
-                                var url = $"https://{host.HostAddress}:8006/api2/json/nodes/{Uri.EscapeDataString(node)}/storage";
-                                var resp = await proxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, nodeCts.Token);
-                                var json = await resp.Content.ReadAsStringAsync(nodeCts.Token);
-
-                                using var doc = JsonDocument.Parse(json);
-                                if (doc.RootElement.TryGetProperty("data", out var arr) && arr.ValueKind == JsonValueKind.Array)
-                                {
-                                    foreach (var s in arr.EnumerateArray())
-                                    {
-                                        storTotal++;
-
-                                        bool active = s.TryGetProperty("active", out var a) && a.ValueKind == JsonValueKind.True;
-                                        bool enabled = !(s.TryGetProperty("enabled", out var e) && e.ValueKind == JsonValueKind.False);
-
-                                        if (active) storActive++;
-                                        if (!enabled) storDisabled++;
-
-                                        if (s.TryGetProperty("state", out var st) && st.ValueKind == JsonValueKind.String)
-                                        {
-                                            var sv = st.GetString() ?? "";
-                                            if (!sv.Equals("available", StringComparison.OrdinalIgnoreCase) &&
-                                                !sv.Equals("active", StringComparison.OrdinalIgnoreCase) &&
-                                                !sv.Equals("ok", StringComparison.OrdinalIgnoreCase))
-                                            {
-                                                storErrorish++;
-                                            }
-                                        }
-                                    }
-                                }
+                                activeStorageCount = counts.Active;
+                                enabledStorageCount = counts.Enabled;
                             }
-                            catch (Exception ex)
-                            {
-                                _logger.LogDebug(ex, "Node storage list failed for {Node}", node);
-                            }
-
-                            string cpuS = cpuPct.HasValue ? $"{cpuPct:0.0}%" : "n/a";
-                            string memS = memPct.HasValue ? $"{memPct:0.0}%" : "n/a";
-                            string upS = uptime.HasValue ? $"{TimeSpan.FromSeconds(uptime.Value):d\\.hh\\:mm}" : "n/a";
-                            string storS = storTotal > 0 ? $"{storActive}/{storTotal} active" : "n/a";
-                            string storWarn = (storDisabled > 0 || storErrorish > 0)
-                                ? $" (disabled:{storDisabled}, issues:{storErrorish})"
-                                : "";
-
-                            nodeSummary = $"cpu {cpuS}, mem {memS}, up {upS}, storage {storS}{storWarn}";
+                            // CPU, memory, uptime and storage counts already
+                            // have dedicated Overview columns. Do not repeat
+                            // them in Details or add successful-sample text.
                         }
 
-                        perNodeSnippets.Add($"{node}: {(isOnline ? "✅" : "❌")} {nodeSummary}");
+                        var maintenance = haMaintenance is not null &&
+                            haMaintenance.TryGetValue(node, out var maintenanceLabel)
+                                ? maintenanceLabel : null;
+
+                        var evidenceKey = (cluster.Id, host.Id);
+                        if (maintenance is not null)
+                            _recentHaMaintenance[evidenceKey] = (maintenance, now);
+                        else if (reported && isOnline && haMaintenance is not null)
+                            _recentHaMaintenance.TryRemove(evidenceKey, out _);
+
+                        string? previousMaintenance = null;
+                        if (maintenance is null && (!reported || !isOnline) &&
+                            _recentHaMaintenance.TryGetValue(evidenceKey, out var observedHa) &&
+                            now >= observedHa.ObservedUtc &&
+                            now - observedHa.ObservedUtc <= HaEvidenceLookback)
+                            previousMaintenance = $"Previously observed {observedHa.Label} at {observedHa.ObservedUtc:yyyy-MM-dd HH:mm:ss} UTC (not a confirmed cause)";
+
+                        // The State badge already shows confirmed HA maintenance.
+                        // Keep Details focused on metrics and availability, not a
+                        // duplicate "HA maintenance mode reported;" prefix.
+                        if (reported && !isOnline)
+                        {
+                            // Do not show pre-reboot CPU/uptime as fresh when
+                            // the cluster confirms the node is offline.
+                            _recentHostMetrics.TryRemove((cluster.Id, host.Id), out _);
+                            _hostProbeErrors.TryRemove((cluster.Id, host.Id), out _);
+                            nodeSummary = "Cluster reports offline";
+                        }
+                        if (!reported)
+                            nodeSummary = "Node not present in cluster status";
+                        if (previousMaintenance is not null)
+                            nodeSummary += "; " + previousMaintenance;
+                        perNodeSnippets.Add($"{node}: {(isOnline ? "✅" : "❌")}" +
+                            (string.IsNullOrWhiteSpace(nodeSummary) ? "" : $" {nodeSummary}"));
 
                         hostRows.Add(new InventoryHostStatus
                         {
@@ -422,22 +977,35 @@ namespace BareProx.Services.Background
                             Hostname = host.Hostname ?? "",
                             HostAddress = host.HostAddress,
                             IsOnline = isOnline,
-                            LastStatus = isOnline ? "online" : "offline",
+                            LastStatus = !reported ? "unknown" :
+                                !isOnline ? maintenance is null ? "offline" :
+                                    maintenance.Contains("requested", StringComparison.OrdinalIgnoreCase)
+                                        ? "offline-maintenance-requested" : "offline-maintenance" :
+                                maintenance is null ? "online" :
+                                maintenance.Contains("requested", StringComparison.OrdinalIgnoreCase)
+                                    ? "maintenance-requested" : "maintenance",
+                            CpuPercent = cpuPct,
+                            MemoryPercent = memPct,
+                            UptimeSeconds = uptime,
+                            ActiveStorageCount = activeStorageCount,
+                            EnabledStorageCount = enabledStorageCount,
                             LastStatusMessage = nodeSummary,
                             LastCheckedUtc = now
                         });
                     }
 
-                    var header = $"quorum={(quorate ? "yes" : "no")}, hosts={onlineCount}/{totalCount}";
+                    var header = reachable
+                        ? $"quorum={(quorate ? "yes" : "no")}, hosts={onlineCount}/{totalCount}"
+                        : "Unreachable";
                     var clusterRow = new InventoryClusterStatus
                     {
                         ClusterId = cluster.Id,
                         ClusterName = cluster.Name,
                         HasQuorum = quorate,
                         OnlineHostCount = onlineCount,
-                        TotalHostCount = totalCount,
+                        TotalHostCount = reachable ? totalCount : (cluster.Hosts?.Count ?? 0),
                         LastStatus = header,
-                        LastStatusMessage = $"{header}; " + string.Join(" | ", perNodeSnippets),
+                        LastStatusMessage = reachable ? $"{header}; " + string.Join(" | ", perNodeSnippets) : summary,
                         LastCheckedUtc = now
                     };
 
@@ -450,11 +1018,14 @@ namespace BareProx.Services.Background
                         qdb.Entry(existingCluster).CurrentValues.SetValues(clusterRow);
 
                     // ---- UPSERT host rows ----
+                    var newlyOnline = false;
                     foreach (var h in hostRows)
                     {
                         var existingHost = await qdb.InventoryHostStatuses
                             .FirstOrDefaultAsync(x => x.ClusterId == h.ClusterId && x.HostId == h.HostId, ct);
 
+                        if (h.IsOnline && existingHost?.IsOnline != true)
+                            newlyOnline = true;
                         if (existingHost is null)
                             qdb.InventoryHostStatuses.Add(h);
                         else
@@ -462,6 +1033,83 @@ namespace BareProx.Services.Background
                     }
 
                     await qdb.SaveChangesAsync(ct);
+                    if (hostRows.Any(h => h.IsOnline) &&
+                        (newlyOnline || Interlocked.Exchange(ref _initialMetricsRefreshRequested, 1) == 0))
+                        RequestHostMetricsRefresh();
+                    var key = $"proxmox-cluster:{cluster.Id}";
+                    // Email only confirmed node state and HA evidence. Do not
+                    // include the diagnostic LastStatusMessage, which may contain
+                    // verbose "underlying cause unknown" text meant for the UI.
+                    // An unavailable peer does not establish a reboot reason.
+                    var offlineDescriptions = hostRows
+                        .Where(h => h.LastStatus is "offline" or "offline-maintenance" or "offline-maintenance-requested" or "unknown")
+                        .Select(h =>
+                        {
+                            var nodeName = string.IsNullOrWhiteSpace(h.Hostname) ? h.HostAddress : h.Hostname;
+                            var state = h.LastStatus switch
+                            {
+                                "offline-maintenance" => "Offline (HA maintenance reported)",
+                                "offline-maintenance-requested" => "Offline (HA maintenance requested)",
+                                "unknown" => "Status unknown",
+                                _ => "Offline"
+                            };
+                            // Preserve previously confirmed maintenance evidence
+                            // without suggesting it caused the node to go offline.
+                            if (h.LastStatus == "offline" &&
+                                _recentHaMaintenance.TryGetValue((cluster.Id, h.HostId), out var observed) &&
+                                now >= observed.ObservedUtc &&
+                                now - observed.ObservedUtc <= HaEvidenceLookback)
+                                state += $"; HA maintenance previously observed at {observed.ObservedUtc:yyyy-MM-dd HH:mm:ss} UTC";
+                            return $"{nodeName}: {state}";
+                        })
+                        .Concat(hostStates.Where(h => !h.Value &&
+                            !hostRows.Any(row => string.Equals(row.Hostname, h.Key, StringComparison.OrdinalIgnoreCase) ||
+                                string.Equals(row.HostAddress, h.Key, StringComparison.OrdinalIgnoreCase)))
+                            .Select(h => $"{h.Key}: Offline" +
+                                (haMaintenance is not null && haMaintenance.TryGetValue(h.Key, out var label)
+                                    ? $" ({label})" : "")))
+                        .ToArray();
+                    var offlineDetails = offlineDescriptions.Length > 0
+                        ? " Affected nodes: " + string.Join(" | ", offlineDescriptions) + "."
+                        : string.Empty;
+                    if (!reachable)
+                        _alerts.Observe(key, AlertSeverity.Error, "Proxmox cluster unreachable",
+                            $"{cluster.Name}: cluster status unavailable for all configured nodes." + offlineDetails,
+                            SystemAlertTopics.ClusterQuorum);
+                    else if (!quorate)
+                        _alerts.Observe(key, AlertSeverity.Critical, "Proxmox cluster quorum lost",
+                            $"{cluster.Name} reports no quorum ({onlineCount}/{totalCount} nodes online)." + offlineDetails,
+                            SystemAlertTopics.ClusterQuorum);
+                    else if (onlineCount < totalCount)
+                        _alerts.Observe(key, AlertSeverity.Warning, "Proxmox cluster degraded",
+                            $"{cluster.Name} has quorum with {onlineCount}/{totalCount} nodes online." + offlineDetails,
+                            SystemAlertTopics.NodeOffline);
+                    else
+                        _alerts.Resolve(key, "Proxmox cluster recovered",
+                            $"{cluster.Name} is healthy again with quorum and {onlineCount}/{totalCount} nodes online.");
+
+                    // Maintenance is reported independently of quorum and reachability.
+                    // Never say a down node is in maintenance unless HA reported it.
+                    var maintenanceKey = $"proxmox-maintenance:{cluster.Id}";
+                    if (haMaintenance is not null)
+                    {
+                        // Only state transitions, not changing CPU/uptime/storage,
+                        // belong in the email dedupe key.
+                        var maintained = haMaintenance
+                            .OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase)
+                            .Select(h => $"{h.Key}: {h.Value}" +
+                                (hostStates.TryGetValue(h.Key, out var online)
+                                    ? online ? " (online)" : " (offline)"
+                                    : " (status unknown)"))
+                            .ToArray();
+                        if (maintained.Length > 0)
+                            _alerts.Observe(maintenanceKey, AlertSeverity.Warning, "Proxmox HA node maintenance",
+                                $"{cluster.Name} reports HA maintenance: " + string.Join(" | ", maintained) + ".",
+                                SystemAlertTopics.NodeMaintenance);
+                        else
+                            _alerts.Resolve(maintenanceKey, "Proxmox HA maintenance ended",
+                                $"{cluster.Name} no longer reports node maintenance via HA.");
+                    }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -578,22 +1226,34 @@ namespace BareProx.Services.Background
                     int? secCtl = null;
                     string? secVol = null;
 
-                    var primarySnaps = await netapp.GetSnapshotsAsync(ex.ControllerId, ex.StorageName, ct) ?? new List<string>();
+                    var primarySnaps = await netapp.GetSnapshotsAsync(ex.ControllerId, ex.StorageName, ct,
+                        requireExactVolume: true);
                     existsOnPrimary = primarySnaps.Contains(ex.SnapshotName, StringComparer.OrdinalIgnoreCase);
 
-                    if (relByPrimary.TryGetValue(primaryKey, out var rel)
+                    // Historical restore routing can be explicitly remapped to a
+                    // different cluster/SVM. Do not overwrite it with today's
+                    // source SnapMirror relation during retention refresh.
+                    var row = await qdb.NetappSnapshots
+                        .FirstOrDefaultAsync(s => s.JobId == ex.JobId && s.SnapshotName == ex.SnapshotName, ct);
+                    if (row?.SecondaryControllerId is > 0 && !string.IsNullOrWhiteSpace(row.SecondaryVolume))
+                    {
+                        secCtl = row.SecondaryControllerId;
+                        secVol = row.SecondaryVolume;
+                        var secondarySnaps = await netapp.GetSnapshotsAsync(secCtl.Value, secVol, ct,
+                            requireExactVolume: true);
+                        existsOnSecondary = secondarySnaps.Contains(ex.SnapshotName, StringComparer.OrdinalIgnoreCase);
+                    }
+                    else if (relByPrimary.TryGetValue(primaryKey, out var rel)
                         && rel.DestinationControllerId != 0
                         && !string.IsNullOrWhiteSpace(rel.DestinationVolume))
                     {
                         secCtl = rel.DestinationControllerId;
                         secVol = rel.DestinationVolume!;
 
-                        var secondarySnaps = await netapp.GetSnapshotsAsync(secCtl.Value, secVol, ct) ?? new List<string>();
+                        var secondarySnaps = await netapp.GetSnapshotsAsync(secCtl.Value, secVol, ct,
+                            requireExactVolume: true);
                         existsOnSecondary = secondarySnaps.Contains(ex.SnapshotName, StringComparer.OrdinalIgnoreCase);
                     }
-
-                    var row = await qdb.NetappSnapshots
-                        .FirstOrDefaultAsync(s => s.JobId == ex.JobId && s.SnapshotName == ex.SnapshotName, ct);
 
                     if (row is null)
                     {
@@ -778,136 +1438,180 @@ namespace BareProx.Services.Background
 
 
 
+        /// <summary>
+        /// Reconcile backup snapshot presence from complete, independently verified ONTAP
+        /// listings. A missing snapshot is written as absent only after EVERY relevant
+        /// primary/secondary location is readable. Never use an empty/error/ambiguous
+        /// volume lookup as absence. This tracker does not delete data or change retention.
+        /// </summary>
         private async Task TrackNetappSnapshotsAsync(CancellationToken ct)
         {
             using var scope = _scopeFactory.CreateScope();
-            var netappSnapshotService = scope.ServiceProvider.GetRequiredService<INetappSnapshotService>();
+            var snapshots = scope.ServiceProvider.GetRequiredService<INetappSnapshotService>();
+            await using var main = await _dbf.CreateAsync(ct);
+            await using var qdb = await _qdbf.CreateAsync(ct);
             var now = DateTime.UtcNow;
 
-            // --- READS from MAIN DB ---
-            await using var main = await _dbf.CreateAsync(ct);
+            var controllers = (await main.NetappControllers.AsNoTracking()
+                .Select(x => x.Id).ToListAsync(ct)).ToHashSet();
+            var relations = await main.SnapMirrorRelations.AsNoTracking().ToListAsync(ct);
+            var backups = await main.BackupRecords.AsNoTracking()
+                .Select(x => new
+                {
+                    x.JobId, x.SnapshotName, x.ControllerId, x.StorageName,
+                    x.RetentionUnit, x.ReplicateToSecondary
+                }).ToListAsync(ct);
+            if (backups.Count == 0) return;
 
-            // 0) Valid controllers
-            var validControllers = (await main.NetappControllers
-                    .AsNoTracking()
-                    .Select(n => n.Id)
-                    .ToListAsync(ct))
-                .ToHashSet();
+            var tracked = await qdb.NetappSnapshots.AsTracking().ToListAsync(ct);
+            var trackedLookup = tracked.ToDictionary(
+                x => new JobSnapKey(x.JobId, x.SnapshotName), x => x,
+                new JobSnapKeyComparer());
 
-            // 1) Relations
-            var relations = await main.SnapMirrorRelations
-                .AsNoTracking()
-                .ToListAsync(ct);
-
-            if (relations.Count == 0) return;
-
-            // --- WRITES to QUERY DB ---
-            await using var qdb = await _qdbf.CreateAsync(ct);
-
-            // 2) Tracked snapshot rows -> lookup  (QUERY DB)
-            var trackedSnaps = await qdb.NetappSnapshots
-                .AsTracking()
-                .ToListAsync(ct);
-
-            var trackedLookup = trackedSnaps.ToDictionary(
-                s => new JobSnapKey(s.JobId, s.SnapshotName),
-                s => s,
-                new JobSnapKeyComparer()
-            );
-
-            // 3) For each relation, list snapshots (primary+secondary), then upsert in batch
-            foreach (var rel in relations)
+            // One remote listing per verified controller/volume in this pass.
+            // Cache successful responses only; a failed location fences its group.
+            var inventory = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            static string LocationKey(int controllerId, string volume) =>
+                controllerId.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+                ":" + volume.Trim().ToUpperInvariant();
+            async Task<HashSet<string>> ReadVerifiedAsync(int controllerId, string volume)
             {
-                if (!validControllers.Contains(rel.SourceControllerId) ||
-                    !validControllers.Contains(rel.DestinationControllerId))
-                {
-                    _logger.LogWarning("Skipping relation {Uuid}: invalid controller(s) {Src}->{Dst}",
-                        rel.Uuid, rel.SourceControllerId, rel.DestinationControllerId);
-                    continue;
-                }
-
-                // Snapshot listings (via service)
-                var secondarySnaps = await netappSnapshotService
-                    .GetSnapshotsAsync(rel.DestinationControllerId, rel.DestinationVolume, ct);
-
-                var primarySnapsList = await netappSnapshotService
-                    .GetSnapshotsAsync(rel.SourceControllerId, rel.SourceVolume, ct);
-
-                var primarySet = new HashSet<string>(primarySnapsList, StringComparer.OrdinalIgnoreCase);
-                var secondarySet = new HashSet<string>(secondarySnaps, StringComparer.OrdinalIgnoreCase);
-
-                // UNION: track snaps appearing on either side (covers primary-only during upgrades/lag)
-                var allSnaps = new HashSet<string>(primarySet, StringComparer.OrdinalIgnoreCase);
-                foreach (var s in secondarySet) allSnaps.Add(s);
-
-                if (allSnaps.Count == 0)
-                    continue;
-
-                // Map (sourceVolume + snapshotName) -> JobId in ONE query per relation (MAIN DB)
-                var jobMap = await main.BackupRecords
-                    .AsNoTracking()
-                    .Where(r => r.StorageName == rel.SourceVolume && allSnaps.Contains(r.SnapshotName))
-                    .Select(r => new { r.SnapshotName, r.JobId, r.RetentionUnit })
-                    .ToListAsync(ct);
-
-                var jobBySnap = jobMap
-                    .GroupBy(x => x.SnapshotName, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-
-                foreach (var snapName in allSnaps)
-                {
-                    if (!jobBySnap.TryGetValue(snapName, out var meta) || meta.JobId == 0)
-                        continue; // no job context -> skip (policy unchanged)
-
-                    var key = new JobSnapKey(meta.JobId, snapName);
-                    var onPrimary = primarySet.Contains(snapName);
-                    var onSecondary = secondarySet.Contains(snapName);
-
-                    if (trackedLookup.TryGetValue(key, out var existing))
-                    {
-                        existing.ExistsOnPrimary = onPrimary;
-                        existing.ExistsOnSecondary = onSecondary;
-                        existing.IsReplicated = onPrimary && onSecondary;
-                        existing.LastChecked = now;
-
-                        // Always ensure relation ids/vols are present
-                        if (existing.PrimaryControllerId == 0)
-                        {
-                            existing.PrimaryControllerId = rel.SourceControllerId;
-                            existing.PrimaryVolume = rel.SourceVolume;
-                        }
-                        existing.SecondaryControllerId = rel.DestinationControllerId;
-                        existing.SecondaryVolume = rel.DestinationVolume;
-                    }
-                    else
-                    {
-                        var label = (meta.RetentionUnit ?? "not_found").ToLowerInvariant();
-
-                        var row = new NetappSnapshot
-                        {
-                            JobId = meta.JobId,
-                            SnapshotName = snapName,
-                            SnapmirrorLabel = label,
-                            CreatedAt = now,
-                            LastChecked = now,
-
-                            ExistsOnPrimary = onPrimary,
-                            ExistsOnSecondary = onSecondary,
-                            IsReplicated = onPrimary && onSecondary,
-
-                            PrimaryControllerId = rel.SourceControllerId,
-                            PrimaryVolume = rel.SourceVolume,
-                            SecondaryControllerId = rel.DestinationControllerId,
-                            SecondaryVolume = rel.DestinationVolume
-                        };
-
-                        qdb.NetappSnapshots.Add(row);
-                        trackedLookup[key] = row;
-                    }
-                }
+                if (!controllers.Contains(controllerId) || string.IsNullOrWhiteSpace(volume))
+                    throw new InvalidDataException("Backup points to an unavailable ONTAP volume.");
+                string cacheKey = LocationKey(controllerId, volume);
+                if (inventory.TryGetValue(cacheKey, out var cached)) return cached;
+                var names = await snapshots.GetSnapshotsAsync(controllerId, volume, ct,
+                    requireExactVolume: true);
+                var result = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+                inventory.Add(cacheKey, result);
+                return result;
             }
 
-            // Save with SQLITE_BUSY retry (QUERY DB)
+            int confirmedMissing = 0, skipped = 0;
+            foreach (var group in backups.GroupBy(
+                x => new JobSnapKey(x.JobId, x.SnapshotName), new JobSnapKeyComparer()))
+            {
+                ct.ThrowIfCancellationRequested();
+                var key = group.Key;
+                if (string.IsNullOrWhiteSpace(key.SnapshotName)) { skipped++; continue; }
+                trackedLookup.TryGetValue(key, out var row);
+
+                var primarySites = new Dictionary<string, (int Controller, string Volume)>(StringComparer.Ordinal);
+                var secondarySites = new Dictionary<string, (int Controller, string Volume)>(StringComparer.Ordinal);
+                bool invalid = false;
+                foreach (var record in group)
+                {
+                    if (!controllers.Contains(record.ControllerId) ||
+                        string.IsNullOrWhiteSpace(record.StorageName))
+                    {
+                        invalid = true;
+                        break;
+                    }
+                    primarySites[LocationKey(record.ControllerId, record.StorageName)] =
+                        (record.ControllerId, record.StorageName);
+
+                    var matching = relations.Where(x => x.SourceControllerId == record.ControllerId &&
+                        string.Equals(x.SourceVolume, record.StorageName, StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
+                    if (matching.Length > 1)
+                    {
+                        invalid = true; // Ambiguous replication destinations: never infer absence.
+                        break;
+                    }
+                    if (matching.Length == 1)
+                    {
+                        var rel = matching[0];
+                        if (!controllers.Contains(rel.DestinationControllerId) ||
+                            string.IsNullOrWhiteSpace(rel.DestinationVolume))
+                        {
+                            invalid = true;
+                            break;
+                        }
+                        secondarySites[LocationKey(rel.DestinationControllerId, rel.DestinationVolume)] =
+                            (rel.DestinationControllerId, rel.DestinationVolume);
+                    }
+                    else if (record.ReplicateToSecondary &&
+                        (row?.SecondaryControllerId is not > 0 ||
+                         string.IsNullOrWhiteSpace(row.SecondaryVolume)))
+                    {
+                        invalid = true; // Replication requested, but no verifiable destination.
+                        break;
+                    }
+                }
+
+                // The historical tracking location can differ from today's
+                // relation/mapping. Without durable per-relation history we must
+                // not silently forget the old location and delete its receipt.
+                if (row is not null && row.PrimaryControllerId > 0 &&
+                    !string.IsNullOrWhiteSpace(row.PrimaryVolume) &&
+                    !primarySites.ContainsKey(LocationKey(row.PrimaryControllerId, row.PrimaryVolume)))
+                    invalid = true;
+                if (row?.SecondaryControllerId is > 0 && !string.IsNullOrWhiteSpace(row.SecondaryVolume))
+                {
+                    var previous = LocationKey(row.SecondaryControllerId.Value, row.SecondaryVolume);
+                    if (secondarySites.Count > 0 && !secondarySites.ContainsKey(previous))
+                        invalid = true;
+                    secondarySites[previous] =
+                        (row.SecondaryControllerId.Value, row.SecondaryVolume);
+                }
+
+                if (invalid || primarySites.Count == 0)
+                {
+                    skipped++;
+                    continue;
+                }
+
+                bool onPrimary = false, onSecondary = false;
+                try
+                {
+                    foreach (var site in primarySites.Values)
+                        onPrimary |= (await ReadVerifiedAsync(site.Controller, site.Volume))
+                            .Contains(key.SnapshotName);
+                    foreach (var site in secondarySites.Values)
+                        onSecondary |= (await ReadVerifiedAsync(site.Controller, site.Volume))
+                            .Contains(key.SnapshotName);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    skipped++;
+                    _logger.LogWarning("Snapshot presence not verified for job {JobId}, snapshot {SnapshotName} ({ErrorType}).",
+                        key.JobId, key.SnapshotName, ex.GetType().Name);
+                    continue;
+                }
+
+                var first = group.First();
+                var primary = primarySites.Values.First();
+                var secondary = secondarySites.Values.FirstOrDefault();
+                if (row is null)
+                {
+                    row = new NetappSnapshot
+                    {
+                        JobId = key.JobId,
+                        SnapshotName = key.SnapshotName,
+                        CreatedAt = now,
+                        SnapmirrorLabel = (first.RetentionUnit ?? "not_found").ToLowerInvariant()
+                    };
+                    qdb.NetappSnapshots.Add(row);
+                    trackedLookup.Add(key, row);
+                }
+
+                row.PrimaryControllerId = primary.Controller;
+                row.PrimaryVolume = primary.Volume;
+                if (secondarySites.Count > 0)
+                {
+                    row.SecondaryControllerId = secondary.Controller;
+                    row.SecondaryVolume = secondary.Volume;
+                }
+                row.ExistsOnPrimary = onPrimary;
+                row.ExistsOnSecondary = onSecondary;
+                row.IsReplicated = onPrimary && onSecondary;
+                row.LastChecked = now;
+                if (!onPrimary && !onSecondary) confirmedMissing++;
+            }
+
+            // Save with bounded SQLITE_BUSY retry. A remote error never writes a
+            // missing observation; only fully verified groups are updated.
             for (int i = 0; i < 3; i++)
             {
                 try
@@ -915,14 +1619,17 @@ namespace BareProx.Services.Background
                     await qdb.SaveChangesAsync(ct);
                     break;
                 }
-                catch (DbUpdateException ey) when (
-                    ey.InnerException is Microsoft.Data.Sqlite.SqliteException se &&
-                    se.SqliteErrorCode == 5 /* SQLITE_BUSY */)
+                catch (DbUpdateException ex) when (
+                    ex.InnerException is Microsoft.Data.Sqlite.SqliteException sqlite &&
+                    sqlite.SqliteErrorCode == 5)
                 {
                     if (i == 2) throw;
                     await Task.Delay(500, ct);
                 }
             }
+            _logger.LogInformation(
+                "Snapshot reconciliation: {ConfirmedMissing} confirmed absent on both sides; {Skipped} groups skipped (unverified).",
+                confirmedMissing, skipped);
         }
 
 
@@ -932,6 +1639,171 @@ namespace BareProx.Services.Background
         // =====================================================================
         // Proxmox Inventory (helpers)
         // =====================================================================
+
+        // Migration statuses that mean the job is finished; anything else is ongoing.
+        private static readonly string[] FinishedMigrationStatuses =
+            { "Done", "Completed", "Failed", "Canceled", "Cancelled", "Archived", "AutomationStageFailed" };
+
+        private sealed record UnattachedDisk(int VmId, string StorageId, string VolumeId);
+
+        private sealed record MigrationDiskOrigin(int QueueId, int VmId, string Status,
+            string? VmxPath, string? StorageId, string DisksJson)
+        {
+            internal bool Finished => FinishedMigrationStatuses.Contains(Status);
+            internal DiskDto?[] Disks { get; } = ReadMigrationDisks(DisksJson);
+            internal Dictionary<string, string?> PublishedVolumes { get; } = new(StringComparer.Ordinal);
+        }
+
+        private static readonly JsonSerializerOptions MigrationDiskJson = new(JsonSerializerDefaults.Web);
+        private static readonly Regex ProxmoxDiskConfigVolumes = new(
+            @"(?m)^(?:ide|sata|scsi|virtio|unused|efidisk|tpmstate)\d+:[ \t]*(?:file=)?([^,\r\n]+)",
+            RegexOptions.CultureInvariant);
+
+        private static DiskDto?[] ReadMigrationDisks(string json)
+        {
+            try { return JsonSerializer.Deserialize<DiskDto?[]>(json, MigrationDiskJson) ?? []; }
+            catch (JsonException) { return []; }
+        }
+
+        private async Task<ILookup<int, MigrationDiskOrigin>> LoadMigrationDiskOriginsAsync(
+            int clusterId, int[] vmIds, CancellationToken ct)
+        {
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var store = scope.ServiceProvider.GetRequiredService<BareProx.Services.Migration.MigrationStoreDbContext>();
+                var db = store.Db;
+                var rows = await db.Set<MigrationQueueItem>().AsNoTracking()
+                    .Where(x => x.VmId.HasValue && vmIds.Contains(x.VmId.Value) &&
+                                (x.ClusterIdAtQueue == clusterId ||
+                                 (x.ClusterIdAtQueue == null && !FinishedMigrationStatuses.Contains(x.Status))))
+                    .OrderByDescending(x => x.Id)
+                    .Select(x => new { x.Id, VmId = x.VmId!.Value, x.Status, x.VmxPath,
+                        x.StorageIdentifierAtQueue, x.DisksJson })
+                    .ToListAsync(ct);
+                var origins = rows.Select(x => new MigrationDiskOrigin(x.Id, x.VmId, x.Status,
+                    x.VmxPath, x.StorageIdentifierAtQueue, x.DisksJson)).ToArray();
+                if (origins.Length == 0) return origins.ToLookup(x => x.VmId);
+
+                var byQueueId = origins.ToDictionary(x => x.QueueId);
+                var queueIds = byQueueId.Keys.ToArray();
+                var receipts = await db.Set<MigrationQueueLog>().AsNoTracking()
+                    .Where(x => queueIds.Contains(x.ItemId) && x.Level == "Info" && x.DataJson != null &&
+                        (x.Step == "QCOW2 conversion" || x.Step == NativeRawQueueReceipt.DiskStep ||
+                         x.Step == NativeVmdkQueueReceipt.DiskStep || x.Step == "DestinationPreBootContext"))
+                    .Select(x => new { x.ItemId, x.Step, x.DataJson })
+                    .ToListAsync(ct);
+                foreach (var receipt in receipts)
+                    ReadMigrationDiskReceipt(byQueueId[receipt.ItemId], receipt.Step, receipt.DataJson!);
+                return origins.ToLookup(x => x.VmId);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Inventory: could not read migration disk provenance (cluster {ClusterId}).", clusterId);
+                return Array.Empty<MigrationDiskOrigin>().ToLookup(x => x.VmId);
+            }
+        }
+
+        private static void ReadMigrationDiskReceipt(MigrationDiskOrigin origin, string step, string json)
+        {
+            static string? Text(JsonElement item, string key) =>
+                item.ValueKind == JsonValueKind.Object && item.TryGetProperty(key, out var value) &&
+                value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+            void AddPublished(string? storage, string? filename, string? sourceDisk)
+            {
+                if (!string.IsNullOrWhiteSpace(storage) && !string.IsNullOrWhiteSpace(filename) &&
+                    !filename.Contains('/') && !filename.Contains(':'))
+                    origin.PublishedVolumes[$"{storage}:{origin.VmId}/{filename}"] = sourceDisk;
+            }
+
+            void AddPublishedPath(JsonElement disk, string pathField)
+            {
+                var storage = Text(disk, "Storage");
+                var path = Text(disk, pathField);
+                var prefix = $"/mnt/pve/{storage}/images/{origin.VmId}/";
+                if (path?.StartsWith(prefix, StringComparison.Ordinal) == true)
+                    AddPublished(storage, path[prefix.Length..], Text(disk, "SourceDescriptor"));
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return;
+                switch (step)
+                {
+                    case "QCOW2 conversion" when Text(root, "Method") == "OntapNativeQcow2" &&
+                        root.TryGetProperty("Disks", out var disks) && disks.ValueKind == JsonValueKind.Array:
+                        foreach (var disk in disks.EnumerateArray())
+                        {
+                            if (disk.ValueKind != JsonValueKind.Object || !disk.TryGetProperty("Index", out var index) ||
+                                index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out var i) ||
+                                i < 0 || i >= origin.Disks.Length) continue;
+                            var plan = origin.Disks[i];
+                            AddPublished(plan?.Storage ?? origin.StorageId, Text(disk, "File"), plan?.Source);
+                        }
+                        break;
+                    case NativeRawQueueReceipt.DiskStep when root.TryGetProperty("Disk", out var raw):
+                        AddPublishedPath(raw, "PublishedPath");
+                        break;
+                    case NativeVmdkQueueReceipt.DiskStep when root.TryGetProperty("Disk", out var vmdk):
+                        AddPublishedPath(vmdk, "DescriptorPath");
+                        AddPublishedPath(vmdk, "DataPath");
+                        break;
+                    case "DestinationPreBootContext" when root.TryGetProperty("Vmid", out var vmid) &&
+                        vmid.ValueKind == JsonValueKind.Number && vmid.TryGetInt32(out var id) && id == origin.VmId:
+                        foreach (Match match in ProxmoxDiskConfigVolumes.Matches(Text(root, "Configuration") ?? ""))
+                            origin.PublishedVolumes.TryAdd(match.Groups[1].Value.Trim(), null);
+                        break;
+                }
+            }
+            catch (JsonException)
+            {
+                // Older or unreadable receipts are not evidence of ownership.
+            }
+        }
+
+        private async Task LogUnattachedDisksAsync(int clusterId, IReadOnlyList<UnattachedDisk> disks, CancellationToken ct)
+        {
+            if (disks.Count == 0) return;
+            var origins = await LoadMigrationDiskOriginsAsync(clusterId,
+                disks.Select(x => x.VmId).Distinct().ToArray(), ct);
+            var reported = new HashSet<(int VmId, string StorageId, string? VolumeId)>();
+            foreach (var disk in disks)
+            {
+                var candidates = origins[disk.VmId];
+                // A terminal job needs evidence for this exact volume. An
+                // ongoing job may still be writing its disk or VM config.
+                var migration = candidates.FirstOrDefault(x => x.PublishedVolumes.ContainsKey(disk.VolumeId))
+                    ?? candidates.FirstOrDefault(x => !x.Finished &&
+                        (x.StorageId == disk.StorageId ||
+                         x.Disks.Any(plan => plan?.Storage == disk.StorageId) ||
+                         (string.IsNullOrWhiteSpace(x.StorageId) &&
+                          x.Disks.All(plan => string.IsNullOrWhiteSpace(plan?.Storage)))));
+                if (!reported.Add((disk.VmId, disk.StorageId, migration is null ? null : disk.VolumeId))) continue;
+
+                if (migration is not null)
+                {
+                    migration.PublishedVolumes.TryGetValue(disk.VolumeId, out var sourceDisk);
+                    _logger.LogInformation(
+                        "Inventory: disk {VolId} matches migration queue #{QueueId} ({Status}) for VMID {VmId} on cluster {ClusterId}. VMware source {Source}. VM inventory entry is absent.",
+                        disk.VolumeId, migration.QueueId, migration.Status, disk.VmId, clusterId,
+                        !string.IsNullOrWhiteSpace(sourceDisk) ? sourceDisk :
+                        !string.IsNullOrWhiteSpace(migration.VmxPath) ? migration.VmxPath : "Unavailable");
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "Inventory: skipping orphan disk(s) on storage {StorageId}: VMID {VmId} has no VM config/inventory (cluster {ClusterId}). Example volid: {VolId}",
+                        disk.StorageId, disk.VmId, clusterId, disk.VolumeId);
+                }
+            }
+        }
 
         private async Task SyncProxmoxClusterInventoryAsync(
             QueryDbContext qdb,
@@ -1268,8 +2140,7 @@ namespace BareProx.Services.Background
                 .Select(v => v.VmId)
                 .ToHashSetAsync(ct);
 
-            // Log orphan VMIDs once per run
-            var warnedOrphans = new HashSet<int>();
+            var unattachedDisks = new List<UnattachedDisk>();
 
             // Clear old rows for this cluster, then rebuild quickly
             qdb.InventoryVmDisks.RemoveRange(qdb.InventoryVmDisks.Where(d => d.ClusterId == cluster.Id));
@@ -1326,25 +2197,16 @@ namespace BareProx.Services.Background
                             continue;
                         }
 
-                        // ✅ SAFEGUARD: skip orphan disks (prevents FK constraint failure)
-                        if (!validVmIds.Contains(vmid))
-                        {
-                            if (warnedOrphans.Add(vmid))
-                            {
-                                var exampleVolId =
-                                    item.TryGetProperty("volid", out var exVol) && exVol.ValueKind == JsonValueKind.String
-                                        ? (exVol.GetString() ?? "")
-                                        : "(no volid)";
-                                _logger.LogWarning(
-                                    "Inventory: skipping orphan disk(s) on storage {StorageId}: VMID {VmId} has no VM config/inventory (cluster {ClusterId}). Example volid: {VolId}",
-                                    storage.StorageId, vmid, cluster.Id, exampleVolId);
-                            }
-                            continue;
-                        }
-
                         var volId = item.TryGetProperty("volid", out var vProp) && vProp.ValueKind == JsonValueKind.String
                             ? vProp.GetString() ?? ""
                             : "";
+                        // Only VMIDs already in inventory may be imported.
+                        if (!validVmIds.Contains(vmid))
+                        {
+                            unattachedDisks.Add(new UnattachedDisk(vmid, storage.StorageId,
+                                string.IsNullOrWhiteSpace(volId) ? "(no volid)" : volId));
+                            continue;
+                        }
                         if (string.IsNullOrWhiteSpace(volId))
                             continue;
 
@@ -1376,6 +2238,8 @@ namespace BareProx.Services.Background
                 qdb.InventoryVmDisks.AddRange(batch);
                 await qdb.SaveChangesAsync(ct);
             }
+
+            await LogUnattachedDisksAsync(cluster.Id, unattachedDisks, ct);
         }
 
 
@@ -1718,11 +2582,25 @@ namespace BareProx.Services.Background
 
         private async Task RefreshSnapMirrorStateAsync(CancellationToken ct)
         {
-            using var scope = _scopeFactory.CreateScope();
-            var netappSnapmirrorService = scope.ServiceProvider.GetRequiredService<INetappSnapmirrorService>();
-
-            await netappSnapmirrorService.SyncSnapMirrorRelationsAsync(ct);
-            await EnsureSnapMirrorPoliciesAsync(ct);
+            await _snapMirrorRefresh.WaitAsync(ct);
+            try
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var snapMirror = scope.ServiceProvider.GetRequiredService<INetappSnapmirrorService>();
+                var refreshed = await snapMirror.SyncSnapMirrorRelationsAsync(ct);
+                if (refreshed.Count > 0)
+                {
+                    await using var qdb = await _qdbf.CreateAsync(ct);
+                    foreach (var (controllerId, observedUtc) in refreshed)
+                        await UpsertMetadataAsync(qdb, NetappSnapmirrorService.RelationshipRefreshKey(controllerId),
+                            observedUtc.ToString("O", System.Globalization.CultureInfo.InvariantCulture), ct);
+                }
+                await EnsureSnapMirrorPoliciesAsync(ct);
+            }
+            finally
+            {
+                _snapMirrorRefresh.Release();
+            }
         }
 
         private static string NormalizeVolumeName(string? volumeName)

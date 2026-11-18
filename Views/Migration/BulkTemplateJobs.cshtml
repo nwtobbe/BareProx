@@ -1,0 +1,52 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@model BareProx.Services.Migration.BulkTemplateQueueJobs.Page
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
+@{
+    var canQueueMigrations = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationQueue)).Succeeded;
+    ViewData["Title"] = "Migration queue jobs";
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+        <h1 class="mb-1">Migration queue jobs</h1>
+        <p class="text-body-secondary mb-0">Track submissions as they wait or add VMs to the migration queue. Press Play in Migration when you’re ready to start the VMs.</p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        @if (canQueueMigrations)
+        {
+            <a asp-action="BulkTemplates" class="btn btn-primary">Apply migration templates</a>
+        }
+        <a asp-action="Migrate" class="btn btn-outline-secondary">Open migration queue</a>
+    </div>
+</div>
+
+<div id="bulk-queue-jobs"
+     data-progress-url="@Url.Action("BulkTemplateJobProgress", "Migration", new { id = Model.SelectedId })">
+    <partial name="_BulkTemplateJobs" model="Model" />
+</div>
+<p id="bulk-queue-jobs-feedback" class="small text-body-secondary mt-2" role="status"></p>
+
+@section Scripts {
+    <script src="~/js/migration-bulk-template-jobs.js" asp-append-version="true"></script>
+}

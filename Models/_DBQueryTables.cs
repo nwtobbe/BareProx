@@ -105,6 +105,17 @@ namespace BareProx.Models
         public DateTime LastSeenUtc { get; set; }
     }
 
+    public sealed class DatastoreUsageSample
+    {
+        public int ClusterId { get; set; }
+        public string StorageId { get; set; } = null!;
+        public int Resolution { get; set; }
+        public long BucketStart { get; set; }
+        public long MeasuredAt { get; set; }
+        public long UsedBytes { get; set; }
+        public long TotalBytes { get; set; }
+    }
+
     public class InventoryClusterStatus
     {
         [Key]                                  // PK: one row per cluster
@@ -127,6 +138,11 @@ namespace BareProx.Models
         public string Hostname { get; set; } = "";
         public string HostAddress { get; set; } = "";
         public bool IsOnline { get; set; }
+        public double? CpuPercent { get; set; }
+        public double? MemoryPercent { get; set; }
+        public long? UptimeSeconds { get; set; }
+        public int? ActiveStorageCount { get; set; }
+        public int? EnabledStorageCount { get; set; }
         public string? LastStatus { get; set; }
         public string? LastStatusMessage { get; set; }
         public DateTime LastCheckedUtc { get; set; }

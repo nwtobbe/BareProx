@@ -1,0 +1,49 @@
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+.system-logs-page {
+    min-width: 0;
+}
+
+.system-log-scroll {
+    max-height: 52vh;
+    overflow: auto;
+}
+
+.system-log-scroll thead th {
+    position: sticky;
+    top: 0;
+    background: var(--app-panel);
+    z-index: 1;
+}
+
+.system-log-scroll ::deep td:last-child {
+    min-width: 12rem;
+    overflow-wrap: anywhere;
+}
+
+.system-log-scroll ::deep .system-log-message {
+    white-space: pre-wrap;
+}
+
+.system-log-scroll ::deep .system-log-source {
+    min-width: 8rem;
+    overflow-wrap: anywhere;
+}

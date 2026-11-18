@@ -1,7 +1,7 @@
-﻿/*
+/*
  * BareProx - Backup and Restore Automation for Proxmox using NetApp
  *
- * Copyright (C) 2025 Tobias Modig
+ * Copyright (C) 2025-2026 Tobias Modig
  *
  * This file is part of BareProx.
  *
@@ -17,7 +17,6 @@
  * You should have received a copy of the GNU Affero General Public License
  * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
  */
-
 
 using BareProx.Data;
 using BareProx.Models;
@@ -268,6 +267,35 @@ namespace BareProx.Services.Proxmox
             });
         }
 
+        internal async Task<(bool HasVmdk, string? TpmStorage)> GetVmSnapshotCompatibilityAsync(ProxmoxCluster cluster, ProxmoxVM vm,
+            CancellationToken ct)
+        {
+            var node = Uri.EscapeDataString(vm.HostName);
+            var url = $"https://{vm.HostAddress}:8006/api2/json/nodes/{node}/qemu/{vm.Id}/config?current=1";
+            using var response = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, ct);
+            using var config = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+
+            if (!config.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException("Proxmox did not return the current VM configuration.");
+            // Use the existing current-config API read for both checks;
+            // no additional SSH/config roundtrip for ordinary backups.
+            bool hasVmdk = BareProx.Services.Restore.RetainedVmdkBackupLayout.HasVmdk(config.RootElement.GetRawText());
+            if (!data.TryGetProperty("tpmstate0", out var tpm))
+                return (hasVmdk, null);
+            if (tpm.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(tpm.GetString()))
+                throw new InvalidDataException("Proxmox returned an invalid TPM state drive.");
+
+            // The Proxmox drive property uses the first field as its default file value.
+            var fields = tpm.GetString()!.Split(',', StringSplitOptions.TrimEntries);
+            var fileField = fields.FirstOrDefault(field => field.StartsWith("file=", StringComparison.Ordinal));
+            var volume = fileField is null ? fields[0] : fileField["file=".Length..];
+            var separator = volume.IndexOf(':');
+            if (separator <= 0 || separator == volume.Length - 1)
+                throw new InvalidDataException("The active TPM state drive does not identify a Proxmox datastore.");
+
+            return (hasVmdk, volume[..separator]);
+        }
+
         public async Task<string> GetVmConfigAsync(
             ProxmoxCluster cluster,
             string host,                  // node name or host address
@@ -356,26 +384,35 @@ namespace BareProx.Services.Proxmox
             return (config, snapshots);
         }
 
-        public async Task PauseVmAsync(
+        public async Task<bool> PauseVmAsync(
             ProxmoxCluster cluster,
             string host,
             string hostaddress,
             int vmId,
+            Action onSuspendRequested,
             CancellationToken ct = default)
         {
             // Fetch current status
             var statusUrl = $"https://{hostaddress}:8006/api2/json/nodes/{host}/qemu/{vmId}/status/current";
-            var statusResp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, statusUrl, null, ct);
+            using var statusResp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, statusUrl, null, ct);
+            statusResp.EnsureSuccessStatusCode();
             var statusJson = await statusResp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(statusJson);
-            var current = doc.RootElement.GetProperty("data").GetProperty("status").GetString();
+            var current = doc.RootElement.GetProperty("data").GetProperty("qmpstatus").GetString();
 
             // Only suspend if it’s running
-            if (string.Equals(current, "running", StringComparison.OrdinalIgnoreCase))
-            {
-                var url = $"https://{hostaddress}:8006/api2/json/nodes/{host}/qemu/{vmId}/status/suspend";
-                await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Post, url, null, ct);
-            }
+            if (!string.Equals(current, "running", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var url = $"https://{hostaddress}:8006/api2/json/nodes/{host}/qemu/{vmId}/status/suspend";
+            onSuspendRequested();
+            using var response = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Post, url, null, ct);
+            response.EnsureSuccessStatusCode();
+            using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            var upid = result.RootElement.GetProperty("data").GetString();
+            if (string.IsNullOrWhiteSpace(upid) || !await _proxmoxOps.WaitForTaskCompletionAsync(
+                cluster, host, hostaddress, upid, TimeSpan.FromMinutes(2), _logger, ct))
+                throw new InvalidOperationException($"Could not confirm that Proxmox paused VM {vmId}.");
+            return true;
         }
 
         public async Task UnpauseVmAsync(
@@ -387,7 +424,8 @@ namespace BareProx.Services.Proxmox
         {
             // Fetch current status
             var statusUrl = $"https://{hostaddress}:8006/api2/json/nodes/{host}/qemu/{vmId}/status/current";
-            var statusResp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, statusUrl, null, ct);
+            using var statusResp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, statusUrl, null, ct);
+            statusResp.EnsureSuccessStatusCode();
             var statusJson = await statusResp.Content.ReadAsStringAsync(ct);
             using var doc = JsonDocument.Parse(statusJson);
             var current = doc.RootElement.GetProperty("data").GetProperty("qmpstatus").GetString();
@@ -396,7 +434,13 @@ namespace BareProx.Services.Proxmox
             if (string.Equals(current, "paused", StringComparison.OrdinalIgnoreCase))
             {
                 var url = $"https://{hostaddress}:8006/api2/json/nodes/{host}/qemu/{vmId}/status/resume";
-                await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Post, url, null, ct);
+                using var response = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Post, url, null, ct);
+                response.EnsureSuccessStatusCode();
+                using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                var upid = result.RootElement.GetProperty("data").GetString();
+                if (string.IsNullOrWhiteSpace(upid) || !await _proxmoxOps.WaitForTaskCompletionAsync(
+                    cluster, host, hostaddress, upid, TimeSpan.FromMinutes(2), _logger, ct))
+                    throw new InvalidOperationException($"Could not confirm that Proxmox resumed VM {vmId}.");
             }
         }
 
@@ -617,7 +661,7 @@ namespace BareProx.Services.Proxmox
                 : null;
         }
         // Shutdown VM
-        public async Task ShutdownAndRemoveVmAsync(ProxmoxCluster cluster, string nodeName, int vmId, CancellationToken ct = default)
+        public async Task ShutdownAndRemoveVmAsync(ProxmoxCluster cluster, string nodeName, int vmId, CancellationToken ct = default, bool purge = true)
         {
             var host =
                 (await _proxmoxHelpers.GetQueryableHostsAsync(cluster, ct))
@@ -659,8 +703,13 @@ namespace BareProx.Services.Proxmox
             }
 
             // 3) Delete VM
-            var deleteUrl = $"{baseApiUrl}?purge=1";
-            await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Delete, deleteUrl, null, ct);
+            var deleteUrl = $"{baseApiUrl}?purge={(purge ? 1 : 0)}";
+            using var response = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Delete, deleteUrl, null, ct);
+            using var result = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            var upid = result.RootElement.GetProperty("data").GetString();
+            if (string.IsNullOrWhiteSpace(upid) || !await _proxmoxOps.WaitForTaskCompletionAsync(
+                cluster, nodeName, host.HostAddress, upid, TimeSpan.FromMinutes(5), _logger, ct))
+                throw new InvalidOperationException($"Could not confirm deletion of original VM {vmId}; restore stopped.");
         }
 
         public async Task<bool> UnmountNfsStorageViaApiAsync(
@@ -737,6 +786,30 @@ namespace BareProx.Services.Proxmox
             }
 
             return result;
+        }
+
+        // Cluster configuration, not per-node mount visibility. A failed query
+        // must never make configured storage look absent to maintenance.
+        public async Task<HashSet<string>> GetConfiguredStorageIdsAsync(
+            ProxmoxCluster cluster, CancellationToken ct)
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            var hosts = await _proxmoxHelpers.GetQueryableHostsAsync(cluster, deadline.Token);
+            foreach (var host in hosts)
+            {
+                using var response = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get,
+                    $"https://{host.HostAddress}:8006/api2/json/storage", null, deadline.Token);
+                response.EnsureSuccessStatusCode();
+                using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(deadline.Token));
+                var data = body.RootElement.GetProperty("data");
+                if (data.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Proxmox storage configuration is incomplete.");
+                return data.EnumerateArray().Select(x => x.GetProperty("storage").GetString()
+                    ?? throw new InvalidDataException("Proxmox returned an empty storage ID."))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            throw new InvalidOperationException("No Proxmox node is available to verify cluster storage.");
         }
 
         public async Task<List<ProxmoxStorageDto>> GetNfsStorageAsync(
@@ -846,13 +919,26 @@ namespace BareProx.Services.Proxmox
         {
             var errors = new List<string>();
 
-            // 1) Try each host until one responds
-            foreach (var host in cluster.Hosts)
+            // For 50+ node clusters, do not wait on every configured peer.
+            // Prefer the last-known online nodes and rotate the starting peer
+            // every 10 seconds; a failed probe is not proof the node is down.
+            // Missing cluster status must remain unknown, not "all offline".
+            var preferred = (await _proxmoxHelpers.GetQueryableHostsAsync(cluster, ct)).ToList();
+            var preferredIds = preferred.Select(host => host.Id).ToHashSet();
+            var offset = preferred.Count == 0 ? 0 :
+                (int)((DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 10) % preferred.Count);
+            var candidates = preferred.Skip(offset).Concat(preferred.Take(offset))
+                .Concat(cluster.Hosts.Where(host => !preferredIds.Contains(host.Id)))
+                .Take(3);
+
+            foreach (var host in candidates)
             {
                 try
                 {
                     var url = $"https://{host.HostAddress}:8006/api2/json/cluster/status";
-                    var resp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, ct);
+                    using var probe = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    probe.CancelAfter(TimeSpan.FromSeconds(3));
+                    using var resp = await _proxmoxOps.SendWithRefreshAsync(cluster, HttpMethod.Get, url, null, probe.Token);
 
                     if (!resp.IsSuccessStatusCode)
                     {
@@ -860,7 +946,7 @@ namespace BareProx.Services.Proxmox
                         continue;
                     }
 
-                    var body = await resp.Content.ReadAsStringAsync(ct);
+                    var body = await resp.Content.ReadAsStringAsync(probe.Token);
                     using var doc = JsonDocument.Parse(body);
 
                     if (!doc.RootElement.TryGetProperty("data", out var items)
@@ -870,8 +956,8 @@ namespace BareProx.Services.Proxmox
                         continue;
                     }
 
-                    bool quorate = false;
-                    int total = 0, onlineCount = 0;
+                    bool? reportedQuorum = null;
+                    int total = 0;
                     var hostStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
                     foreach (var item in items.EnumerateArray())
@@ -885,12 +971,12 @@ namespace BareProx.Services.Proxmox
                             // quorate may be boolean or numeric
                             if (item.TryGetProperty("quorate", out var q))
                             {
-                                quorate = q.ValueKind switch
+                                reportedQuorum = q.ValueKind switch
                                 {
                                     JsonValueKind.True => true,
                                     JsonValueKind.False => false,
-                                    JsonValueKind.Number => q.GetInt32() == 1,
-                                    _ => false
+                                    JsonValueKind.Number when q.TryGetInt32(out var flag) && flag is 0 or 1 => flag == 1,
+                                    _ => null
                                 };
                             }
 
@@ -915,10 +1001,17 @@ namespace BareProx.Services.Proxmox
                                 };
                             }
                             hostStates[name] = isOnline;
-                            if (isOnline) onlineCount++;
                         }
                     }
 
+                    if (hostStates.Count == 0 || reportedQuorum is not bool quorate)
+                    {
+                        errors.Add($"{host.HostAddress} → incomplete cluster status");
+                        continue;
+                    }
+
+                    int onlineCount = hostStates.Count(x => x.Value);
+                    total = Math.Max(total, hostStates.Count);
                     // 3) Build summary
                     string message = quorate
                         ? onlineCount == total
@@ -928,6 +1021,7 @@ namespace BareProx.Services.Proxmox
 
                     return (quorate, onlineCount, total, hostStates, message);
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     errors.Add($"{host.HostAddress} → {ex.Message}");

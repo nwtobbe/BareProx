@@ -1,0 +1,87 @@
+@*
+/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+*@
+@{
+    ViewData["Title"] = "Restart requested";
+    Layout = "_SetupLayout";
+}
+<section class="setup-shell" aria-labelledby="setup-title">
+    <div class="setup-main">
+        <div class="setup-steps" aria-label="Setup progress">
+            <span class="setup-step is-complete">01 · Database</span>
+            <span class="setup-step is-current" aria-current="step">02 · Restart</span>
+            <span class="setup-step">03 · Administrator</span>
+        </div>
+        <p class="setup-eyebrow">Restart requested</p>
+        <h1 id="setup-title" class="setup-title">Bringing BareProx online</h1>
+        <p class="setup-lead">The application has been asked to stop gracefully. If your service manager is configured to restart BareProx, this page will take you to Administrator setup when it is available.</p>
+        <div class="setup-option mb-4" role="status" aria-live="polite">
+            <div class="setup-spinner mt-1" aria-hidden="true"></div>
+            <div>
+                <p class="setup-option-title mb-1">Checking for the restarted application</p>
+                <div class="setup-option-details" id="restart-check">Waiting for the initial Administrator setup page to become available.</div>
+            </div>
+        </div>
+        <div class="setup-warning mb-4">If BareProx does not come back online, restart the container or service manually. This button does not restart the host operating system.</div>
+        <a class="setup-secondary-button d-inline-block" asp-controller="Setup" asp-action="Admin" id="setup-continue">Continue to Administrator setup</a>
+    </div>
+    <aside class="setup-aside" aria-label="Next steps">
+        <div>
+            <p class="setup-aside-kicker">Nearly done</p>
+            <h2>One account to get started</h2>
+            <p>On the next page, choose the Administrator username and password. Email is optional, and no default administrator password is generated.</p>
+        </div>
+        <div class="setup-note">The administrator form becomes available only after the configured database and ASP.NET Identity services have initialized.</div>
+    </aside>
+</section>
+
+@section Scripts {
+<script>
+    (() => {
+        'use strict';
+        const target = '@Url.Action("Admin", "Setup")';
+        const status = document.getElementById('restart-check');
+        const expectedPath = new URL(target, window.location.origin).pathname;
+        let attempts = 0;
+        async function checkRestart() {
+            try {
+                const response = await fetch(target, {
+                    credentials: 'same-origin', cache: 'no-store',
+                    redirect: 'follow', signal: AbortSignal.timeout(4500)
+                });
+                const destination = new URL(response.url, window.location.origin).pathname;
+                // On the old unconfigured host /Setup/Admin redirects back to
+                // /Setup/Config. Never mistake that redirect for a restart.
+                if (response.ok && destination.toLowerCase() === expectedPath.toLowerCase()) {
+                    window.location.assign(target);
+                    return;
+                }
+            } catch { /* Server may be stopping or starting. */ }
+            attempts += 1;
+            if (attempts >= 10) {
+                status.textContent = 'Still checking. If the service is stopped, start it with your container or service manager.';
+            }
+            window.setTimeout(checkRestart, 2500);
+        }
+        window.setTimeout(checkRestart, 2200);
+    })();
+</script>
+}

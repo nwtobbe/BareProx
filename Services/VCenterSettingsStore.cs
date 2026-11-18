@@ -1,4 +1,24 @@
-﻿using BareProx.Data;
+﻿/*
+ * BareProx - Backup and Restore Automation for Proxmox using NetApp
+ *
+ * Copyright (C) 2025-2026 Tobias Modig
+ *
+ * This file is part of BareProx.
+ *
+ * BareProx is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, version 3.
+ *
+ * BareProx is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with BareProx. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+using BareProx.Data;
 using BareProx.Models;
 using BareProx.Services;
 using Microsoft.EntityFrameworkCore;
@@ -8,13 +28,16 @@ namespace BareProx.Services.Migration;
 // Scoped database-backed store. Only the encrypted password is persisted.
 public sealed class VCenterSettingsStore
 {
-    private readonly ApplicationDbContext _db;
+    // A controller may need this settings service while migration storage
+    // is fail-closed. Do not open migration storage during DI construction:
+    // every actual settings read/write must still use the guarded router.
+    private readonly MigrationStoreDbContext _store;
     private readonly IEncryptionService _encryption;
 
-    public VCenterSettingsStore(ApplicationDbContext db, IEncryptionService encryption)
+    public VCenterSettingsStore(MigrationStoreDbContext store, IEncryptionService encryption)
     {
-        _db = db;
-        _encryption = encryption;
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _encryption = encryption ?? throw new ArgumentNullException(nameof(encryption));
     }
 
     public sealed class StoredSettings
@@ -23,11 +46,14 @@ public sealed class VCenterSettingsStore
         public string Username { get; init; } = "";
         public string EncryptedPassword { get; init; } = "";
         public bool AllowUntrustedCertificate { get; init; }
+        internal bool IsConfigured => !string.IsNullOrWhiteSpace(Server) &&
+            !string.IsNullOrWhiteSpace(Username) && !string.IsNullOrWhiteSpace(EncryptedPassword);
     }
 
     public async Task<StoredSettings> ReadAsync(CancellationToken ct = default)
     {
-        var s = await _db.MigrationVCenterSettings.AsNoTracking()
+        var db = _store.Db;
+        var s = await db.Set<MigrationVCenterSettings>().AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == 1, ct);
         return s == null ? new StoredSettings() : new StoredSettings
         {
@@ -43,7 +69,8 @@ public sealed class VCenterSettingsStore
     public async Task SetAsync(string? server, string? username, string? newPassword,
         bool allowUntrusted, CancellationToken ct = default)
     {
-        var current = await _db.MigrationVCenterSettings
+        var db = _store.Db;
+        var current = await db.Set<MigrationVCenterSettings>()
             .FirstOrDefaultAsync(x => x.Id == 1, ct);
         string targetServer = (server ?? "").Trim();
         string targetUser = (username ?? "").Trim();
@@ -60,7 +87,7 @@ public sealed class VCenterSettingsStore
         if (current == null)
         {
             current = new MigrationVCenterSettings { Id = 1 };
-            _db.MigrationVCenterSettings.Add(current);
+            db.Set<MigrationVCenterSettings>().Add(current);
         }
         current.Server = targetServer;
         current.Username = targetUser;
