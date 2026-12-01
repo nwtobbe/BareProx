@@ -263,11 +263,11 @@ internal static class MigrationRevertExecution
             var cluster = await infra.ProxmoxClusters.AsNoTracking()
                 .SingleOrDefaultAsync(x => x.Id == target.ClusterId, ct)
                 ?? throw new InvalidDataException("Original Proxmox cluster is missing.");
-            string sshUser = (cluster.Username ?? "").Split('@')[0];
+            string sshUser = BareProx.Services.ProxmoxSshAccess.Username(cluster);
             string sshPassword = encryption.Decrypt(cluster.PasswordHash);
-            if (string.IsNullOrWhiteSpace(sshUser) || string.IsNullOrEmpty(sshPassword))
+            if (string.IsNullOrWhiteSpace(sshUser) || (!cluster.UseSshKey && string.IsNullOrEmpty(sshPassword)))
                 throw new InvalidDataException("Proxmox NFS access credentials are unavailable.");
-            using var ssh = new SshClient(host.HostAddress, sshUser, sshPassword);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption);
             ssh.ConnectionInfo.Timeout = TimeSpan.FromSeconds(20);
             await ssh.ConnectAsync(ct);
             using (var cmd = ssh.CreateCommand(host.Hostname.Contains('.') ? "/bin/hostname -f" : "/bin/hostname -s"))
@@ -277,7 +277,7 @@ internal static class MigrationRevertExecution
                     cmd.ExitStatus != 0)
                     throw new InvalidDataException("Connected Proxmox node identity does not match the manifest.");
             }
-            using var sftp = new SftpClient(host.HostAddress, sshUser, sshPassword);
+            using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, encryption);
             sftp.ConnectionInfo.Timeout = TimeSpan.FromSeconds(20);
             sftp.OperationTimeout = TimeSpan.FromSeconds(30);
             await sftp.ConnectAsync(ct);

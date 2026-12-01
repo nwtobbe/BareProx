@@ -27,6 +27,10 @@
     var canSaveLogSettings = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.SettingsManage)).Succeeded;
     ViewData["Title"] = "System Logs";
     var levelsBySeverity = Enum.GetValues<LogEventLevel>().OrderByDescending(level => level);
+    var logFiles = ViewBag.LogFiles as IReadOnlyList<BareProx.Services.Logging.SystemLogFiles.Entry>
+        ?? Array.Empty<BareProx.Services.Logging.SystemLogFiles.Entry>();
+    string FileSize(long bytes) => bytes >= 1024 * 1024
+        ? $"{bytes / (1024d * 1024):0.0} MiB" : $"{bytes / 1024d:0.0} KiB";
 }
 
 <div class="settings-shell">
@@ -94,30 +98,30 @@
                 </div>
             </div>
             <div class="card-body">
-                <div class="row g-2 align-items-end mb-3">
-                    <div class="col-lg-4 col-sm-6">
+                <div class="system-log-filters mb-3">
+                    <div>
                         <label class="form-label" for="systemLogSearch">Search logs</label>
-                        <input class="form-control form-control-sm field-md" id="systemLogSearch" type="search"
+                        <input class="form-control form-control-sm" id="systemLogSearch" placeholder="Search messages or services" type="search"
                                maxlength="160" autocomplete="off" />
                     </div>
-                    <div class="col-lg-3 col-sm-6">
+                    <div>
                         <label class="form-label" for="systemLogSource">Service</label>
-                        <select class="form-select form-select-sm field-sm" id="systemLogSource">
+                        <select class="form-select form-select-sm" id="systemLogSource">
                             <option value="">All services</option>
                         </select>
                     </div>
-                    <div class="col-lg-2 col-sm-6">
+                    <div>
                         <label class="form-label" for="systemLogCategory">Category</label>
-                        <select class="form-select form-select-sm field-sm" id="systemLogCategory">
+                        <select class="form-select form-select-sm" id="systemLogCategory">
                             <option value="">All categories</option>
                             <option value="Migration">Migration journal</option>
                             <option value="HttpApi">HTTP API calls</option>
                             <option value="Audit">Operator audit</option>
                         </select>
                     </div>
-                    <div class="col-lg-3 col-sm-6">
+                    <div>
                         <label class="form-label" for="systemLogFilter">Minimum visible level</label>
-                        <select class="form-select form-select-sm field-sm" id="systemLogFilter">
+                        <select class="form-select form-select-sm" id="systemLogFilter">
                             @foreach (var level in levelsBySeverity)
                             {
                                 var label = level == LogEventLevel.Verbose ? "All levels (includes Trace)" : level + " and above";
@@ -126,7 +130,7 @@
                         </select>
                     </div>
                 </div>
-                <p class="small text-muted mb-2">Starts with the latest 200 matching events. Rolling logs are in <code>/config/Logs</code>.</p>
+                <p class="small text-muted mb-2">Starts with the latest 200 matching events. Service names are grouped by component; hover over a service in the log to see its full name.</p>
                 <div class="system-log-scroll border rounded" tabindex="0" aria-label="System log entries">
                     <table class="table table-sm align-top mb-0">
                         <thead>
@@ -142,6 +146,38 @@
                         </tbody>
                     </table>
                 </div>
+            </div>
+        </div>
+
+        <div class="card mb-3">
+            <div class="card-header"><h2 class="h6 mb-0">Log files</h2></div>
+            <div class="card-body">
+                @if (ViewBag.LogFilesError is string fileError)
+                {
+                    <p class="text-muted mb-0" role="status">@fileError</p>
+                }
+                else if (logFiles.Count == 0)
+                {
+                    <p class="text-muted mb-0">No rolling log files are available.</p>
+                }
+                else
+                {
+                    <div class="d-flex flex-wrap align-items-end gap-3">
+                        <form asp-action="Download" method="get" class="system-log-download">
+                            <div>
+                                <label for="systemLogFile" class="form-label">Choose log file</label>
+                                <select id="systemLogFile" name="name" class="form-select form-select-sm">
+                                    @foreach (var file in logFiles)
+                                    {
+                                        <option value="@file.Name">@file.Name · @FileSize(file.SizeBytes)</option>
+                                    }
+                                </select>
+                            </div>
+                            <button type="submit" class="btn btn-outline-primary btn-sm">Download</button>
+                        </form>
+                    </div>
+                    <p class="form-text mb-0">Includes retained rolling logs and compressed archives. Downloads contain the full file, not just the live viewer's filtered entries. Refresh this page for the latest file list.</p>
+                }
             </div>
         </div>
     </section>

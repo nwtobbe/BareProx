@@ -257,7 +257,7 @@ namespace BareProx.Services.Proxmox.Snapshots
 
             try
             {
-                using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+                using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
                 ssh.Connect();
 
                 var eof = "EOF_" + Guid.NewGuid().ToString("N");

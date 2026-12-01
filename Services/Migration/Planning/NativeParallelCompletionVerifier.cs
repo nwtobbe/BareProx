@@ -123,8 +123,8 @@ internal sealed class NativeParallelCompletionVerifier(
             !Guid.TryParse(volume.Uuid, out var volumeId))
             throw new InvalidDataException("Completed native destination configuration is invalid.");
         using var ontap = await controllers.OpenForQueuedVolumeAsync(volume.NetappControllerId, item, volumeId, ct);
-        using var ssh = new SshClient(host.HostAddress, (cluster.Username ?? "").Split('@')[0], encryption.Decrypt(cluster.PasswordHash)) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
-        using var sftp = new SftpClient(host.HostAddress, (cluster.Username ?? "").Split('@')[0], encryption.Decrypt(cluster.PasswordHash)) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
         ct.ThrowIfCancellationRequested();
         await NativeSshConnect.ConnectAsync(ssh, ct);
         await NativeSshConnect.ConnectAsync(sftp, ct);

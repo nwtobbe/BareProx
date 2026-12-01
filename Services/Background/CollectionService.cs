@@ -637,7 +637,7 @@ namespace BareProx.Services.Background
                 catch (Exception ex)
                 {
                     _logger.LogError(ex,
-                        "Failed to sync SnapMirror policy for controller {ControllerId} and policy {PolicyUuid}",
+                        "SnapMirror policy synchronization failed (controller {ControllerId}, policy {PolicyUuid})",
                         pair.DestinationControllerId, pair.PolicyUuid);
                 }
             }

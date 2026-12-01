@@ -317,10 +317,8 @@ namespace BareProx.Services.Proxmox.Restore
 
                 if (netKeys.Count > 0)
                 {
-                    var sshUser2 = cluster.Username.Split('@')[0];
-                    var sshPass2 = _enc.Decrypt(cluster.PasswordHash);
 
-                    using var ssh2 = new Renci.SshNet.SshClient(hostAddress, sshUser2, sshPass2);
+                    using var ssh2 = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
                     ssh2.Connect();
 
                     foreach (var netKey in netKeys)
@@ -603,16 +601,14 @@ namespace BareProx.Services.Proxmox.Restore
             bool replacing = model.UseGuestIdentity && restoreOriginal && !model.OriginalVmMissing;
             var owner = replacing ? cluster.Hosts.Single(h =>
                 h.HostAddress == model.OriginalHostAddress && h.Hostname == model.OriginalHostName) : host;
-            var sshUser = cluster.Username.Split('@')[0];
-            var sshPass = _enc.Decrypt(cluster.PasswordHash);
-            using var ssh = new Renci.SshNet.SshClient(owner.HostAddress, sshUser, sshPass);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(owner, cluster, _enc);
             await ssh.ConnectAsync(ct);
             if (!string.Equals(await RestoreService.RunRestoreCommandAsync(ssh, "hostname -s", ct),
                 owner.Hostname, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Restore SSH identity differs from the configuration owner.");
             var target = owner.Id == host.Id ? "" : host.Hostname!;
             using var destinationSsh = owner.Id != host.Id
-                ? new Renci.SshNet.SshClient(host.HostAddress, sshUser, sshPass) : null;
+                ? new BareProx.Services.ProxmoxSshClient(host, cluster, _enc) : null;
             if (destinationSsh != null) await destinationSsh.ConnectAsync(ct);
             var landing = destinationSsh ?? ssh;
             if (!string.Equals(await RestoreService.RunRestoreCommandAsync(landing, "hostname -s", ct),
@@ -831,8 +827,7 @@ namespace BareProx.Services.Proxmox.Restore
             Func<string, string, Task>? log, CancellationToken ct)
         {
             await RestoreService.RequireRestoreVmidUnclaimedAsync(_services, cluster.Id, vmid, model.JobId, ct);
-            using var ssh = new Renci.SshNet.SshClient(host.HostAddress, cluster.Username.Split('@')[0],
-                _enc.Decrypt(cluster.PasswordHash));
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             await ssh.ConnectAsync(ct);
             if (!string.Equals(await RestoreService.RunRestoreCommandAsync(ssh, "hostname -s", ct),
                 host.Hostname, StringComparison.OrdinalIgnoreCase))

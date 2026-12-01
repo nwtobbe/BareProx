@@ -67,7 +67,7 @@
                                     @foreach (var item in selected.Results)
                                     {
                                         var tone = item.State == "In queue" ? "text-success" :
-                                            item.Pending ? "text-body-secondary" : "text-danger";
+                                            item.Pending ? "text-muted" : "text-danger";
                                         <tr>
                                             <th scope="row" class="text-break">@item.Name</th>
                                             <td class="@tone fw-semibold">@item.State</td>

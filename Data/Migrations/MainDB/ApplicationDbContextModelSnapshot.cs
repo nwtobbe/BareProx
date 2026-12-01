@@ -801,6 +801,30 @@ namespace BareProx.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("UseSshKey")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("GenerateSshKeyOnFirstHost")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("SshFirstHostSourceAddress")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SshCredentialEnc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SshPendingCredentialEnc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SshPublicKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SshKeyFingerprint")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SshPreviousPublicKeys")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.ToTable("ProxmoxClusters");
@@ -832,6 +856,9 @@ namespace BareProx.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<DateTime?>("TicketIssuedUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SshHostFingerprint")
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");

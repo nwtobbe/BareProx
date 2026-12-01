@@ -494,11 +494,9 @@ public sealed class AutomatedMigrationExecutionService
         var cluster = await _infrastructure.ProxmoxClusters.AsNoTracking().SingleAsync(x => x.Id == selection.ClusterId, ct);
         var host = await _infrastructure.ProxmoxHosts.AsNoTracking().SingleAsync(x => x.Id == selection.ProxmoxHostId, ct);
         var address = host.HostAddress ?? throw new InvalidOperationException("Proxmox host address is missing.");
-        var sshUsername = (cluster.Username ?? "").Split('@')[0];
-        var sshPassword = _encryption.Decrypt(cluster.PasswordHash);
         var id = item.VmId ?? throw new InvalidOperationException("VMID missing.");
         // SSH.NET is synchronous: use the same host credentials as the existing scanner.
-        using var ssh = new SshClient(address, sshUsername, sshPassword) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
         await NativeSshConnect.ConnectAsync(ssh, ct);
         await MigrationQueuePlayback.WaitIfPausedAsync(ct);
         await AssertSourceOff(ct);

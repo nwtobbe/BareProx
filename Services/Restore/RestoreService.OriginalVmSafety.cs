@@ -77,8 +77,7 @@ public partial class RestoreService
 
         var encryption = services.GetRequiredService<IEncryptionService>();
         var helpers = services.GetRequiredService<IProxmoxHelpersService>();
-        using var ssh = new SshClient(targetHost.HostAddress, cluster.Username.Split('@')[0],
-            encryption.Decrypt(cluster.PasswordHash));
+        using var ssh = new BareProx.Services.ProxmoxSshClient(targetHost, cluster, encryption);
         await ssh.ConnectAsync(ct);
 
         var node = await RunRestoreCommandAsync(ssh, "hostname -s", ct);

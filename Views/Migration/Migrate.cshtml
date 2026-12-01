@@ -172,7 +172,7 @@
 </div>
 
 <!-- Run Queue Confirm -->
-<div class="modal fade" id="runQueueConfirmModal" tabindex="-1" aria-labelledby="runQueueConfirmLabel" aria-hidden="true">
+<div class="modal fade migration-dialog" id="runQueueConfirmModal" tabindex="-1" aria-labelledby="runQueueConfirmLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
@@ -198,7 +198,7 @@
 </div>
 
 <!-- Details Modal -->
-<div class="modal fade" id="queueDetailsModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade migration-dialog" id="queueDetailsModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -212,7 +212,7 @@
     </div>
 </div>
 
-<div class="modal fade" id="queueRemoveModal" tabindex="-1" aria-labelledby="queueRemoveTitle" aria-hidden="true">
+<div class="modal fade migration-dialog" id="queueRemoveModal" tabindex="-1" aria-labelledby="queueRemoveTitle" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
@@ -247,7 +247,7 @@
 </div>
 
 <!-- Safety snapshot VMware revert modal -->
-<div class="modal fade" id="queueRevertModal" tabindex="-1" aria-labelledby="queueRevertTitle" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal fade migration-dialog" id="queueRevertModal" tabindex="-1" aria-labelledby="queueRevertTitle" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
         <div class="modal-content">
             <div class="modal-header align-items-start">
@@ -334,7 +334,7 @@
 </div>
 
 <!-- Logs Modal -->
-<div class="modal fade" id="queueLogsModal" tabindex="-1" aria-hidden="true">
+<div class="modal fade migration-dialog" id="queueLogsModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -348,7 +348,7 @@
             </div>
             <div id="queueLogsWait" class="border-bottom px-3 py-2 small d-flex flex-wrap gap-2 align-items-center d-none">
                 <strong id="queueLogsWaitReason" role="status"></strong>
-                <span id="queueLogsTimeRemaining" class="badge text-bg-warning"></span>
+                <span id="queueLogsTimeRemaining" class="badge bg-warning"></span>
                 <span id="queueLogsTimeoutEffect" class="text-muted"></span>
             </div>
             <div class="modal-body p-0">
@@ -358,8 +358,51 @@
     </div>
 </div>
 
+<!-- Import Guest VM tab: isolated layout, using the existing application theme. -->
+<style>
+    #wizardModal #tab-vm .migration-vm-intro h6 {
+        font-size: var(--fs-lg);
+        font-weight: 600;
+    }
+    #wizardModal #tab-vm .migration-vm-panel {
+        min-width: 0;
+        padding: 1rem;
+        border: 1px solid var(--app-line, var(--bs-border-color));
+        border-radius: .65rem;
+        background: var(--app-panel, var(--bs-body-bg));
+    }
+    #wizardModal #tab-vm .migration-vm-panel-title {
+        margin: 0 0 .85rem;
+        padding-bottom: .65rem;
+        border-bottom: 1px solid var(--app-line, var(--bs-border-color));
+        font-weight: 600;
+        font-size: var(--fs-md);
+    }
+    #wizardModal #tab-vm .migration-vm-panel .form-label {
+        font-weight: 500;
+        margin-bottom: .3rem;
+    }
+    #wizardModal #tab-vm .migration-vm-memory .form-control {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+    #wizardModal #tab-vm .migration-vm-memory .form-select {
+        width: 7rem;
+        max-width: 50%;
+    }
+    #wizardModal #tab-vm #vmCredentialHost:empty {
+        display: none;
+    }
+    #wizardModal #tab-vm #migration-vm-tags legend {
+        font-weight: 600;
+    }
+    #wizardModal #tab-vm .row > :has(> #migration-vm-tags[hidden]) {
+        display: none;
+    }
+</style>
+
 <!-- Wizard Modal -->
-<div class="modal fade" id="wizardModal" tabindex="-1" aria-labelledby="wizardLabel" aria-hidden="true" data-bs-backdrop="static">
+<div class="modal fade migration-dialog" id="wizardModal" tabindex="-1" aria-labelledby="wizardLabel" aria-hidden="true" data-bs-backdrop="static">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
         <div class="modal-content">
             <div class="modal-header">
@@ -421,11 +464,6 @@
                 <div id="guestVerifyPrivileges" class="small mt-2" role="status" aria-live="polite" hidden></div>
 
                                 <p id="guestVerificationQueueNote" class="small text-muted">Destination settings are validated when adding to the queue.</p>
-                                <div id="automaticMigrationChoice" class="mt-2 d-none">
-                                    <button id="btn-configure-automatic" type="button" class="btn btn-outline-primary btn-sm">
-                                        Configure automatic migration
-                                    </button>
-                                </div>
                                 </div>
                             </section>
                             </div>
@@ -445,116 +483,132 @@
                         <!-- VM settings: preserve the original field names and IDs used by
                              template overlays, form validation and queue serialization. -->
                         <div class="tab-pane fade show active" id="tab-vm" role="tabpanel" aria-labelledby="wizardVmTab">
-                            <div class="mb-3">
+                            <div class="migration-vm-intro mb-3">
                                 <h6 class="mb-1">Target VM configuration</h6>
-                                <p class="small text-muted mb-0">Configure the Proxmox VM identity, hardware and manual VirtIO settings here.</p>
+                                <p class="small text-muted mb-0">Review the destination identity, compute resources and storage controller before adding this VM to the queue.</p>
                             </div>
                             <div id="vmCredentialHost" class="mb-3"></div>
                             <div id="manualWizardShutdownWarning" class="alert alert-warning border border-warning fw-semibold d-none" role="alert">
                                 Source VM is powered on. Shut it down yourself in VMware before running the manual migration queue.
                             </div>
                             <div class="row g-3">
-                                <div class="col-md-3">
-                                    <label class="form-label" for="migrationTargetVmId">VM ID</label>
-                                    <input class="form-control field-xs" id="migrationTargetVmId" name="VmId" type="number" min="100" max="999999999" step="1" aria-describedby="vmIdLookupStatus" placeholder="Loading next available VMID…" />
-                                    <div id="vmIdLookupStatus" class="form-text" role="status" aria-live="polite"></div>
-                                    <button type="button" class="btn btn-sm btn-outline-secondary mt-1 d-none" id="retryVmIdLookup">Retry VMID lookup</button>
+                                <div class="col-lg-5">
+                                    <section class="migration-vm-panel h-100" aria-labelledby="migrationVmIdentityTitle">
+                                        <h6 class="migration-vm-panel-title" id="migrationVmIdentityTitle">VM identity</h6>
+                                        <div class="row g-3">
+                                            <div class="col-12">
+                                                <label class="form-label" for="migrationTargetVmId">VM ID</label>
+                                                <input class="form-control" id="migrationTargetVmId" name="VmId" type="number" min="100" max="999999999" step="1" aria-describedby="vmIdLookupStatus" placeholder="Loading next available VMID…" />
+                                                <div id="vmIdLookupStatus" class="form-text" role="status" aria-live="polite"></div>
+                                                <button type="button" class="btn btn-sm btn-outline-secondary mt-1 d-none" id="retryVmIdLookup">Retry VMID lookup</button>
+                                            </div>
+                                            <div class="col-12">
+                                                <label class="form-label" for="migrationTargetName">Name</label>
+                                                <input class="form-control" id="migrationTargetName" name="Name" />
+                                            </div>
+                                            <div class="col-12">
+                                                <label class="form-label" for="osTypeSelect">OS Type</label>
+                                                <select class="form-select" name="OsType" id="osTypeSelect"><!-- filled by JS --></select>
+                                                <div class="form-text" id="sourceOsDescription"></div>
+                                            </div>
+                                        </div>
+                                    </section>
                                 </div>
-                                <div class="col-md-9">
-                                    <label class="form-label">Name</label>
-                                    <input class="form-control field-md" name="Name" />
-                                </div>
-
-                                <div class="col-md-6">
-                                    <label class="form-label">CPU Type</label>
-                                    <select class="form-select field-sm" name="CpuType" id="cpuTypeSelect"><!-- filled by JS --></select>
-                                    <div class="form-text text-warning" id="cpuCompatibilityNote" role="status" aria-live="polite">
-                                        Checking cluster CPU compatibility. Until verified, x86-64-v2-AES is a fallback.
-                                    </div>
-                                </div>
-                                <div class="col-md-6">
-                                    <label class="form-label">OS Type</label>
-                                    <select class="form-select field-sm" name="OsType" id="osTypeSelect"><!-- filled by JS --></select>
-                                    <div class="form-text" id="sourceOsDescription"></div>
-                                </div>
-
-                                <!-- Display memory with a selectable binary unit.
-                                     Preserve the existing MiB field/API contract. -->
-                                <div class="col-md-4">
-                                    <label class="form-label" for="memoryAmount">Memory</label>
-                                    <input type="hidden" name="MemoryMiB" id="memoryMiBCanonical" />
-                                    <div class="d-flex align-items-center gap-2">
-                                        <input class="form-control field-xs" id="memoryAmount" type="number" min="0" step="any"
-                                               inputmode="decimal" placeholder="e.g. 4" aria-describedby="memoryAllocationNote" />
-                                        <select class="form-select flex-grow-0 field-sm" id="memoryUnit" aria-label="Memory unit">
-                                            <option value="1">MiB</option>
-                                            <option value="1024" selected>GiB</option>
-                                            <option value="1048576">TiB</option>
-                                            <option value="0.95367431640625">MB</option>
-                                            <option value="953.67431640625">GB</option>
-                                            <option value="953674.31640625">TB</option>
-                                        </select>
-                                    </div>
-                                    <div class="form-text" id="memoryAllocationNote" role="status" aria-live="polite">
-                                        Leave blank to use detected source memory (or the Proxmox default). 1 GiB = 1024 MiB; GB uses decimal units.
-                                    </div>
-                                </div>
-
-                                <!-- CPU topology -->
-                                <div class="col-md-4">
-                                    <label class="form-label">CPU Sockets</label>
-                                    <input class="form-control field-xs" name="Sockets" type="number" min="1" step="1" placeholder="e.g., 1">
-                                </div>
-                                <div class="col-md-4">
-                                    <label class="form-label">Cores / Socket</label>
-                                    <input class="form-control field-xs" name="Cores" type="number" min="1" step="1" placeholder="e.g., 2">
-                                    <div class="form-text">Total vCPU: <span id="vcpuDisplay">—</span></div>
-                                </div>
-
-                                <!-- Manual migration only: Prepare for VirtIO -->
-                                <div class="col-12" id="manualPrepVirtioOption">
-                                    <div class="form-check">
-                                        <input class="form-check-input" type="checkbox" id="prepVirtio" name="PrepareVirtio">
-                                        <label class="form-check-label" for="prepVirtio">
-                                            Prepare for VirtIO (boot disk on SATA, additional disks on VirtIO SCSI, NICs on VirtIO)
-                                        </label>
-                                    </div>
-                                </div>
-
-                                <!-- Mount VirtIO ISO (off by default) -->
-                                <div class="col-md-6" id="manualVirtioIsoOption">
-                                    <div class="form-check mb-2">
-                                        <input class="form-check-input" type="checkbox" id="mountIso" name="MountVirtioIso">
-                                        <label class="form-check-label" for="mountIso">Mount VirtIO drivers ISO</label>
-                                        <button type="button" id="refreshVirtioIsos" class="btn btn-sm btn-link px-1 py-0 align-baseline"
-                                                aria-label="Refresh VirtIO ISOs" title="Refresh VirtIO ISOs">
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-                                                 aria-hidden="true" focusable="false">
-                                                <path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 4" stroke-linecap="round" stroke-linejoin="round" />
-                                            </svg>
-                                        </button>
-                                    </div>
-                                    <select class="form-select field-md" name="VirtioIsoName" id="virtioIsoSelect"><!-- filled by JS --></select>
-                                    <div id="virtioIsoRefreshStatus" class="form-text" role="status"></div>
-                                    <div id="manual2012R2VirtioNote" class="form-text d-none">
-                                        For Windows Server 2012 R2 compatibility, BareProx defaults to the newest available VirtIO ISO at or below 0.1.215.
-                                    </div>
-                                    <div id="manual2012R2VirtioWarning" class="form-text text-warning d-none" role="status">
-                                        <span aria-hidden="true">⚠</span>
-                                        Windows Server 2012 R2 requires a VirtIO drivers ISO version 0.1.215 or older. Add one to the target Proxmox ISO storage.
-                                    </div>
-                                </div>
-
-                                <!-- Target SCSI controller (locked when Prepare for VirtIO is selected) -->
-                                <div class="col-md-6">
-                                    <label class="form-label">SCSI Controller</label>
-                                    <select class="form-select field-md" name="ScsiController" id="scsiController"><!-- filled by JS --></select>
+                                <div class="col-lg-7">
+                                    <section class="migration-vm-panel h-100" aria-labelledby="migrationVmComputeTitle">
+                                        <h6 class="migration-vm-panel-title" id="migrationVmComputeTitle">CPU &amp; memory</h6>
+                                        <div class="row g-3">
+                                            <div class="col-12">
+                                                <label class="form-label" for="cpuTypeSelect">CPU Type</label>
+                                                <select class="form-select" name="CpuType" id="cpuTypeSelect"><!-- filled by JS --></select>
+                                                <div class="form-text text-warning" id="cpuCompatibilityNote" role="status" aria-live="polite">
+                                                    Checking cluster CPU compatibility. Until verified, x86-64-v2-AES is a fallback.
+                                                </div>
+                                            </div>
+                                            <!-- Display memory with a selectable binary unit.
+                                                 Preserve the existing MiB field/API contract. -->
+                                            <div class="col-12">
+                                                <label class="form-label" for="memoryAmount">Memory</label>
+                                                <input type="hidden" name="MemoryMiB" id="memoryMiBCanonical" />
+                                                <div class="d-flex align-items-center gap-2 migration-vm-memory">
+                                                    <input class="form-control" id="memoryAmount" type="number" min="0" step="any"
+                                                           inputmode="decimal" placeholder="e.g. 4" aria-describedby="memoryAllocationNote" />
+                                                    <select class="form-select flex-grow-0" id="memoryUnit" aria-label="Memory unit">
+                                                        <option value="1">MiB</option>
+                                                        <option value="1024" selected>GiB</option>
+                                                        <option value="1048576">TiB</option>
+                                                        <option value="0.95367431640625">MB</option>
+                                                        <option value="953.67431640625">GB</option>
+                                                        <option value="953674.31640625">TB</option>
+                                                    </select>
+                                                </div>
+                                                <div class="form-text" id="memoryAllocationNote" role="status" aria-live="polite">
+                                                    Leave blank to use detected source memory (or the Proxmox default). 1 GiB = 1024 MiB; GB uses decimal units.
+                                                </div>
+                                            </div>
+                                            <!-- CPU topology -->
+                                            <div class="col-sm-6">
+                                                <label class="form-label" for="migrationCpuSockets">CPU Sockets</label>
+                                                <input class="form-control" id="migrationCpuSockets" name="Sockets" type="number" min="1" step="1" placeholder="e.g., 1">
+                                            </div>
+                                            <div class="col-sm-6">
+                                                <label class="form-label" for="migrationCpuCores">Cores / Socket</label>
+                                                <input class="form-control" id="migrationCpuCores" name="Cores" type="number" min="1" step="1" placeholder="e.g., 2">
+                                                <div class="form-text">Total vCPU: <span id="vcpuDisplay">—</span></div>
+                                            </div>
+                                        </div>
+                                    </section>
                                 </div>
                                 <div class="col-12">
-                                    <div class="border rounded p-3" id="migration-vm-tags"></div>
+                                    <section class="migration-vm-panel" aria-labelledby="migrationVmStorageTitle">
+                                        <h6 class="migration-vm-panel-title" id="migrationVmStorageTitle">Storage controller &amp; VirtIO</h6>
+                                        <div class="row g-3">
+                                            <!-- Manual migration only: Prepare for VirtIO -->
+                                            <div class="col-12" id="manualPrepVirtioOption">
+                                                <div class="form-check">
+                                                    <input class="form-check-input" type="checkbox" id="prepVirtio" name="PrepareVirtio">
+                                                    <label class="form-check-label" for="prepVirtio">
+                                                        Prepare for VirtIO (boot disk on SATA, additional disks on VirtIO SCSI, NICs on VirtIO)
+                                                    </label>
+                                                </div>
+                                            </div>
+
+                                            <!-- Mount VirtIO ISO (off by default) -->
+                                            <div class="col-md-6" id="manualVirtioIsoOption">
+                                                <div class="form-check mb-2">
+                                                    <input class="form-check-input" type="checkbox" id="mountIso" name="MountVirtioIso">
+                                                    <label class="form-check-label" for="mountIso">Mount VirtIO drivers ISO</label>
+                                                    <button type="button" id="refreshVirtioIsos" class="btn btn-sm btn-link px-1 py-0 align-baseline"
+                                                            aria-label="Refresh VirtIO ISOs" title="Refresh VirtIO ISOs">
+                                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                                             aria-hidden="true" focusable="false">
+                                                            <path d="M20 4v6h-6M20 10a8 8 0 1 0 .1 4" stroke-linecap="round" stroke-linejoin="round" />
+                                                        </svg>
+                                                    </button>
+                                                </div>
+                                                <select class="form-select" name="VirtioIsoName" id="virtioIsoSelect"><!-- filled by JS --></select>
+                                                <div id="virtioIsoRefreshStatus" class="form-text" role="status"></div>
+                                                <div id="manual2012R2VirtioNote" class="form-text d-none">
+                                                    For Windows Server 2012 R2 compatibility, BareProx defaults to the newest available VirtIO ISO at or below 0.1.215.
+                                                </div>
+                                                <div id="manual2012R2VirtioWarning" class="form-text text-warning d-none" role="status">
+                                                    <span aria-hidden="true">⚠</span>
+                                                    Windows Server 2012 R2 requires a VirtIO drivers ISO version 0.1.215 or older. Add one to the target Proxmox ISO storage.
+                                                </div>
+                                            </div>
+
+                                            <!-- Target SCSI controller (locked when Prepare for VirtIO is selected) -->
+                                            <div class="col-md-6">
+                                                <label class="form-label" for="scsiController">SCSI Controller</label>
+                                                <select class="form-select field-md" name="ScsiController" id="scsiController"><!-- filled by JS --></select>
+                                            </div>
+                                        </div>
+                                    </section>
+                                </div>
+                                <div class="col-12">
+                                    <div class="migration-vm-panel" id="migration-vm-tags"></div>
                                 </div>
                             </div>
-
                         </div>
 
                         <!-- Disks -->
@@ -1771,11 +1825,11 @@
                 const queueState = datastoreQueueState(vm);
                 const queueLocked = !canManageQueue || queueState !== 'available';
                 const queueNotice = queueState === 'migrated'
-                    ? '<span class="badge text-bg-success ms-2" title="Migration completed. Remove the existing migration queue entry before adding this VMware VM again.">Migrated</span>'
+                    ? '<span class="badge bg-success ms-2" title="Migration completed. Remove the existing migration queue entry before adding this VMware VM again.">Migrated</span>'
                     : queueState === 'queued'
-                        ? '<span class="badge text-bg-secondary ms-2" title="Remove the existing migration queue entry before adding this VMware VM again.">In queue</span>'
+                        ? '<span class="badge bg-secondary ms-2" title="Remove the existing migration queue entry before adding this VMware VM again.">In queue</span>'
                         : queueState === 'pending'
-                            ? '<span class="text-body-secondary small ms-2">Checking queue…</span>' : '';
+                            ? '<span class="text-muted small ms-2">Checking queue…</span>' : '';
                 return `
                               <tr data-vmx="${escapeHtml(String(vmxPath))}" data-selection-id="${escapeHtml(String(selectionId))}" data-queue-state="${queueState}" class="${queueLocked ? 'migration-source-locked' : ''}">
                                 <td class="migration-vm-name"><button type="button" class="vm-link migration-vm-select" ${queueLocked ? 'disabled aria-disabled="true"' : ''}>${escapeHtml(String(name))}</button>${queueNotice}</td>
@@ -2654,14 +2708,13 @@
                 const verified = !editingQueueItem && proofCurrent;
                 const replacementNeedsVerification = isReplacingQueuedCredentials() && !proofCurrent;
                 const tab = document.getElementById('guestPrepTab');
-                // Guest preparation is meaningful only for automatic migration.
-                // The credential panel offers an explicit way to configure automatic
-                // preparation after source verification; manual queue edits stay
-                // manual and never expose saved Guest Prep configuration.
-                const accessible = automatedWizard && (!!editingQueueItem || verified);
-                const canConfigureAutomatic = !editingQueueItem && !automatedWizard && verified &&
-                    canOfferAutomation(currentVm) && appliedMigrationTemplate?.migrationMode !== 'Manual';
-                document.getElementById('automaticMigrationChoice').classList.toggle('d-none', !canConfigureAutomatic);
+                // After successful source verification, expose Guest Prep directly
+                // for both guest families, even before Windows operations are selected.
+                // An explicit Manual template and manual queue edits remain manual.
+                const accessible = editingQueueItem
+                    ? automatedWizard
+                    : verified && canOfferAutomation(currentVm) &&
+                        appliedMigrationTemplate?.migrationMode !== 'Manual';
                 tab.disabled = !accessible;
                 tab.setAttribute('aria-disabled', String(!accessible));
                 const item = document.getElementById('guestPrepTabItem');
@@ -2700,12 +2753,6 @@
                     ? 'Automatic preparation and source shutdown are enabled. Destination settings are checked when adding to the queue.'
                     : 'Manual migration: prepare the guest and shut down VMware yourself before running the queue.';
             }
-            on(document.getElementById('btn-configure-automatic'), 'click', () => {
-                if (editingQueueItem || !guestProofIsCurrent() || !canOfferAutomation(currentVm) ||
-                    appliedMigrationTemplate?.migrationMode === 'Manual') return;
-                setAutomaticPreparation(true);
-                bootstrap.Tab.getOrCreateInstance(document.getElementById('guestPrepTab')).show();
-            });
             function setAutomaticPreparation(enabled) {
                 if (enabled === automatedWizard) return;
                 if (enabled && (editingQueueItem || !guestProofIsCurrent() || !canOfferAutomation(currentVm))) {
@@ -5009,17 +5056,17 @@
                                 <div class="d-flex align-items-center gap-2 flex-wrap">
                                   <h5 class="mb-0">${escapeHtml(data.name || '—')} ${data.vmId ? '(' + escapeHtml(String(data.vmId)) + ')' : ''}</h5>
                                   ${data.uefi ? '<span class="badge bg-success">UEFI</span>' : '<span class="badge bg-secondary">BIOS</span>'}
-                                  ${data.status ? '<span class="badge bg-info text-dark">' + escapeHtml(String(data.status)) + '</span>' : ''}
+                                  ${data.status ? '<span class="badge bg-info">' + escapeHtml(String(data.status)) + '</span>' : ''}
                                 </div>
                               </div>
 
                               <div class="mb-3">
                                 <div class="row g-2">
                                   <div class="col-12 small"><strong>Disk mode:</strong> ${escapeHtml(mode.label)}${mode.code === null ? ' (historical/manual queue record)' : ''}</div>
-                                  ${osType ? `<div class="col-auto"><span class="badge bg-light text-dark">OS: <strong>${escapeHtml(osType)}</strong></span></div>` : ''}
-                                  ${cpuType ? `<div class="col-auto"><span class="badge bg-light text-dark">CPU: <strong>${escapeHtml(cpuType)}</strong></span></div>` : ''}
-                                  ${topoTxt ? `<div class="col-auto"><span class="badge bg-light text-dark">Topology: <strong>${escapeHtml(topoTxt)}</strong></span></div>` : ''}
-                                  ${memMiB ? `<div class="col-auto"><span class="badge bg-light text-dark">RAM: <strong>${escapeHtml(String(memMiB))} MiB</strong></span></div>` : ''}
+                                  ${osType ? `<div class="col-auto"><span class="badge bg-secondary">OS: <strong>${escapeHtml(osType)}</strong></span></div>` : ''}
+                                  ${cpuType ? `<div class="col-auto"><span class="badge bg-secondary">CPU: <strong>${escapeHtml(cpuType)}</strong></span></div>` : ''}
+                                  ${topoTxt ? `<div class="col-auto"><span class="badge bg-secondary">Topology: <strong>${escapeHtml(topoTxt)}</strong></span></div>` : ''}
+                                  ${memMiB ? `<div class="col-auto"><span class="badge bg-secondary">RAM: <strong>${escapeHtml(String(memMiB))} MiB</strong></span></div>` : ''}
 
                                   ${tags ? `<div class="col-12 small"><strong>Proxmox tags:</strong> ${escapeHtml(tags.split(';').join(', '))}</div>` : ''}
                                   ${virtio ? `<div class="col-12 small">VirtIO ISO: <code>${escapeHtml(virtio)}</code></div>` : ''}
@@ -5123,7 +5170,7 @@
             function levelBadge(level) {
                 const l = String(level || '').toLowerCase();
                 if (l === 'error') return '<span class="badge bg-danger">Error</span>';
-                if (l === 'warning') return '<span class="badge bg-warning text-dark">Warning</span>';
+                if (l === 'warning') return '<span class="badge bg-warning">Warning</span>';
                 return '<span class="badge bg-secondary">Info</span>';
             }
             // Operator labels only: preserve raw step/route names in the database,

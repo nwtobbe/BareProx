@@ -110,16 +110,7 @@ namespace BareProx.Services.Migration
                 h => h.Id == hostId && h.ClusterId == clusterId, ct);
             var cluster = await _db.ProxmoxClusters.AsNoTracking().FirstAsync(c => c.Id == clusterId, ct);
 
-            // Always use HostAddress for SSH (never Hostname)
-            var node = host.HostAddress ?? throw new InvalidOperationException("ProxmoxHost.HostAddress is null/empty.");
-
-            // Normalize SSH username (strip realm like @pam/@pve if present)
-            var usernameRaw = cluster.Username ?? throw new InvalidOperationException("ProxmoxCluster.Username is null/empty.");
-            var username = usernameRaw.Split('@')[0];
-
-            var password = _enc.Decrypt(cluster.PasswordHash) ?? string.Empty;
-
-            using var ssh = new SshClient(node, username, password);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ct.ThrowIfCancellationRequested();
             ssh.Connect();
             ct.ThrowIfCancellationRequested();

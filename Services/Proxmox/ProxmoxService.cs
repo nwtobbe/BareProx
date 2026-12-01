@@ -250,15 +250,12 @@ namespace BareProx.Services.Proxmox
 
 
         public async Task<string> GetRawProxmoxVmConfigAsync(
-            string host,
-            string username,
-            string password,
-            int vmId)
+            ProxmoxHost host, ProxmoxCluster cluster, int vmId)
         {
             return await Task.Run(() =>
             {
                 var configPath = $"/etc/pve/qemu-server/{vmId}.conf";
-                using var client = new SshClient(host, username, password);
+                using var client = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryptionService);
                 client.Connect();
                 using var cmd = client.CreateCommand($"cat {configPath}");
                 var result = cmd.Execute();
@@ -324,12 +321,7 @@ namespace BareProx.Services.Proxmox
             if (atIndex > 0) sshUser = sshUser[..atIndex];
 
             // Get raw config via SSH
-            var rawConfig = await GetRawProxmoxVmConfigAsync(
-                hostAddress,
-                sshUser,
-                _encryptionService.Decrypt(cluster.PasswordHash),
-                vmId
-            );
+            var rawConfig = await GetRawProxmoxVmConfigAsync(h, cluster, vmId);
 
             // Parse raw config and build JSON
             var (rootConfig, snapshots) = ParseProxmoxConfigWithSnapshots(rawConfig);
@@ -736,8 +728,7 @@ namespace BareProx.Services.Proxmox
             {
                 try
                 {
-                    using var ssh = new SshClient(
-                        node.HostAddress, sshUser, sshPass);
+                    using var ssh = new BareProx.Services.ProxmoxSshClient(node, cluster, _encryptionService);
                     ssh.Connect();
 
                     // Unmount (ignore errors if already unmounted)
@@ -1187,7 +1178,7 @@ namespace BareProx.Services.Proxmox
 
             try
             {
-                using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+                using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryptionService);
                 ssh.Connect();
 
                 // Strip any stray \r on the remote side too, and force bash.
@@ -1493,7 +1484,7 @@ namespace BareProx.Services.Proxmox
 
             try
             {
-                using var ssh = new SshClient(hostAddress, sshUser, sshPass);
+                using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryptionService);
                 ssh.Connect();
 
                 var eof = "EOF_" + Guid.NewGuid().ToString("N");
@@ -1637,7 +1628,7 @@ namespace BareProx.Services.Proxmox
 
                 var script = Regex.Replace(sb.ToString(), @"\r\n?", "\n");
 
-                using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+                using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryptionService);
                 ssh.Connect();
 
                 var eof = "EOF_" + Guid.NewGuid().ToString("N");

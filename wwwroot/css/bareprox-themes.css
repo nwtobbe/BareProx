@@ -483,6 +483,54 @@ html[data-bareprox-theme="dark"] .app-shell .backup-schedules-table thead th {
     color: var(--app-ink);
 }
 
+/* Migration templates, bulk submissions and queue dialogs share a consistent
+   text palette, including dynamically rendered rows and Bootstrap 5.1 utilities.
+   Do not override tag foregrounds: those are paired with the Proxmox tag color. */
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) {
+    color: var(--app-ink);
+}
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .text-body-secondary {
+    color: var(--app-muted) !important;
+}
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) :is(.form-label, .form-check-label, legend, code) {
+    color: var(--app-ink);
+}
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .form-text {
+    color: var(--app-muted) !important;
+}
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .form-text.text-warning { color: var(--app-warning) !important; }
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .form-text.text-danger { color: var(--app-danger) !important; }
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .form-text.text-success { color: var(--app-success) !important; }
+
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .table {
+    --bs-table-color: var(--app-ink);
+    --bs-table-striped-color: var(--app-ink);
+    --bs-table-hover-color: var(--app-ink);
+    --bs-table-active-color: var(--app-ink);
+    color: var(--app-ink);
+}
+.app-shell :is(.migration-templates, .migration-shell, .migration-bulk-page, .migration-bulk-jobs, .migration-dialog) .table > tbody > tr > :is(td, th) {
+    color: var(--app-ink);
+}
+.app-shell .migration-bulk-jobs .list-group-item-action {
+    color: var(--app-ink);
+    background-color: var(--app-panel);
+    border-color: var(--app-line);
+}
+.app-shell .migration-bulk-jobs .list-group-item-action:is(:hover, :focus-visible) {
+    color: var(--app-ink);
+    background-color: var(--app-hover);
+}
+html[data-bareprox-theme] .app-shell .migration-bulk-jobs .list-group-item-action.active {
+    color: var(--app-ink);
+    background-color: color-mix(in srgb, var(--app-accent) 15%, var(--app-panel));
+    border-color: var(--app-line);
+    box-shadow: inset 3px 0 0 var(--app-accent);
+}
+html[data-bareprox-theme] .app-shell .migration-bulk-jobs .list-group-item-action.active time {
+    color: var(--app-muted);
+}
+
 /* Migration template pages use the shared workspace cards and resolved theme.
    Bootstrap 5 striped rows otherwise retain its default dark text in dark mode. */
 .app-shell .migration-templates .template-panel { min-width:0;overflow:hidden; }

@@ -200,6 +200,7 @@ var systemLogSettings = new SystemLogSettings(
 var systemLog = new LiveSystemLog();
 builder.Services.AddSingleton(systemLogSettings);
 builder.Services.AddSingleton(systemLog);
+builder.Services.AddSingleton(new SystemLogFiles(logFolder));
 
 const string logTemplate = "[{Timestamp:yyyy-MM-dd HH:mm:ss zzz} {Level}] [{SourceContext:l}] {Message:lj}{ExceptionSummary:l}{NewLine}";
 

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),  
 and this project ~adheres to [Semantic Versioning](https://semver.org/).
 
+## [2.0.2612.03] - 2026-12-03
+
+## Added
+- SSH key authentication for Proxmox clusters.
+- Automatic generation of dedicated SSH keys during setup.
+- Support for importing, rotating and revoking SSH keys.
+- Optional source IP restrictions for SSH keys.
+- The possibility to download logfiles
+
+### Changed
+- Import/Include VM page. Looks more organized and easier to use.
+
+### Fixed
+- Fixed color themes for some UI elements
+- Some minor error messages in the logs
 
 ## [2.0.2611.29] - 2026-10-29
 

@@ -78,8 +78,7 @@ public partial class RestoreService
     private static async Task<SshClient> ConnectRestoreHaAsync(IServiceProvider services,
         ProxmoxCluster cluster, ProxmoxHost host, CancellationToken ct)
     {
-        var ssh = new SshClient(host.HostAddress, cluster.Username.Split('@')[0],
-            services.GetRequiredService<IEncryptionService>().Decrypt(cluster.PasswordHash));
+        var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, services.GetRequiredService<IEncryptionService>());
         try
         {
             await ssh.ConnectAsync(ct);

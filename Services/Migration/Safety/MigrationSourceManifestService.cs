@@ -83,9 +83,9 @@ public sealed class MigrationSourceManifestService(MigrationStoreDbContext store
                 string.IsNullOrWhiteSpace(host.Hostname) || host.Hostname.Length > 253 ||
                 host.Hostname.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-')))
                 throw new InvalidDataException("Source manifest requires the selected Proxmox node identity.");
-            string user = (cluster.Username ?? "").Split('@')[0];
+            var user = BareProx.Services.ProxmoxSshAccess.Username(cluster);
             string password = encryption.Decrypt(cluster.PasswordHash);
-            if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))
+            if (string.IsNullOrWhiteSpace(user) || (!cluster.UseSshKey && string.IsNullOrEmpty(password)))
                 throw new InvalidDataException("Source manifest connection credentials are unavailable.");
             using var clusterReply = await ontap.GetAsync("cluster?fields=uuid", ct);
             clusterReply.EnsureSuccessStatusCode();
@@ -94,7 +94,7 @@ public sealed class MigrationSourceManifestService(MigrationStoreDbContext store
             if (!Guid.TryParse(clusterUuid, out var parsedCluster) || parsedCluster == Guid.Empty)
                 throw new InvalidDataException("Source manifest has no verified ONTAP cluster UUID.");
             observedClusterUuid = clusterUuid;
-            using var ssh = new SshClient(host.HostAddress, user, password);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption);
             ssh.ConnectionInfo.Timeout = TimeSpan.FromSeconds(20);
             ct.ThrowIfCancellationRequested();
             await ssh.ConnectAsync(ct);
@@ -104,7 +104,7 @@ public sealed class MigrationSourceManifestService(MigrationStoreDbContext store
                 if (!string.Equals(command.Execute().Trim(), host.Hostname, StringComparison.OrdinalIgnoreCase) || command.ExitStatus != 0)
                     throw new InvalidDataException("Manifest reader connected to a different Proxmox node.");
             }
-            using var sftp = new SftpClient(host.HostAddress, user, password);
+            using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, encryption);
             sftp.ConnectionInfo.Timeout = TimeSpan.FromSeconds(20);
             sftp.OperationTimeout = TimeSpan.FromSeconds(30);
             await sftp.ConnectAsync(ct);

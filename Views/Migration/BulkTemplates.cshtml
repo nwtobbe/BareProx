@@ -118,10 +118,11 @@
     }
 </style>
 
+<div class="migration-bulk-page">
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
         <h1 class="mb-1">Apply migration templates</h1>
-        <p class="text-body-secondary mb-0">Select VMware VMs, let BareProx check credentials, and map each NIC before adding them to the migration queue.</p>
+        <p class="text-muted mb-0">Select VMware VMs, let BareProx check credentials, and map each NIC before adding them to the migration queue.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         <a asp-action="Migrate" class="btn btn-outline-secondary">Back to migration</a>
@@ -159,7 +160,7 @@ else
                 <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <h3 class="h5 mb-0" id="bulk-source-title">Source VMs</h3>
                     <div class="d-flex flex-wrap align-items-center gap-2">
-                        <span class="small text-body-secondary" id="bulk-source-selection" role="status"></span>
+                        <span class="small text-muted" id="bulk-source-selection" role="status"></span>
                         <label for="bulk-guest-os" class="visually-hidden">Filter by guest OS</label>
                         <select id="bulk-guest-os" class="form-select form-select-sm w-auto">
                             <option value="">All guest operating systems</option>
@@ -170,7 +171,7 @@ else
                         <input id="bulk-search" class="form-control form-control-sm w-auto" type="search" placeholder="Find a VM">
                     </div>
                 </div>
-                <p class="small text-body-secondary mx-3 mt-2 mb-0" id="bulk-inventory-status" role="status">Loading migration inventory…</p>
+                <p class="small text-muted mx-3 mt-2 mb-0" id="bulk-inventory-status" role="status">Loading migration inventory…</p>
                 <div class="table-responsive">
                     <table class="table table-sm align-middle mb-0">
                         <thead><tr>
@@ -187,7 +188,7 @@ else
                         </tr></thead>
                         <tbody id="bulk-source-vms"></tbody>
                         <tbody id="bulk-source-empty" hidden>
-                            <tr><td colspan="7" class="text-center text-body-secondary py-3">No VMs match the current filters.</td></tr>
+                            <tr><td colspan="7" class="text-center text-muted py-3">No VMs match the current filters.</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -195,9 +196,9 @@ else
             <section class="card mb-3" aria-labelledby="bulk-options-title">
                 <div class="card-header"><h3 class="h5 mb-0" id="bulk-options-title">Templates and network mappings</h3></div>
                 <div class="card-body">
-                    <p id="bulk-capability-status" class="small text-body-secondary mb-2" role="status">Loading destination capabilities…</p>
+                    <p id="bulk-capability-status" class="small text-muted mb-2" role="status">Loading destination capabilities…</p>
                     <div id="bulk-selected-vms">
-                        <p id="bulk-selected-empty" class="text-body-secondary mb-0">Select VMs to see their network adapters.</p>
+                        <p id="bulk-selected-empty" class="text-muted mb-0">Select VMs to see their network adapters.</p>
                         <section id="bulk-windows-choice" aria-labelledby="bulk-windows-heading" hidden>
                             <h4 class="h6" id="bulk-windows-heading">Windows VMs</h4>
                             <div class="mb-3 col-md-6">
@@ -228,13 +229,15 @@ else
         </fieldset>
         <div class="d-flex flex-wrap align-items-center gap-2">
             <button type="button" id="bulk-add" class="btn btn-primary" disabled>Add ready VMs to queue</button>
-            <span id="bulk-queue-status" class="small text-body-secondary" role="status">Checking migration queue availability…</span>
-            <span id="bulk-template-status" class="small text-body-secondary" role="status"></span>
+            <span id="bulk-queue-status" class="small text-muted" role="status">Checking migration queue availability…</span>
+            <span id="bulk-template-status" class="small text-muted" role="status"></span>
         </div>
     </form>
     <script type="application/json" id="bulk-automation-availability">@Html.Raw(JsonSerializer.Serialize(new { vcenterConfigured = ViewData["VCenterConfigured"] is true }))</script>
     <script type="application/json" id="bulk-template-target">@Html.Raw(JsonSerializer.Serialize(Model.Targets, new JsonSerializerOptions(JsonSerializerDefaults.Web)))</script>
 }
+
+</div>
 
 @section Scripts {
     <script src="~/js/migration-source.js" asp-append-version="true"></script>

@@ -279,7 +279,7 @@ public sealed class NativeQcow2AutomatedImportCoordinator
             // ConnectionInfo itself is NOT thread safe. Never share even
             // a pre-authenticated ConnectionInfo between two SSH.NET clients.
             // Resolve the immutable selected Proxmox destination credentials
-            // once, and construct completely independent password-based
+            // once, and construct completely independent configured
             // connections for every active disk.
             var pinnedHostId = vm.ProxmoxHostIdAtQueue ??
                 throw new InvalidDataException("Parallel QCOW2 disk work requires a pinned Proxmox host.");
@@ -290,12 +290,12 @@ public sealed class NativeQcow2AutomatedImportCoordinator
             var cluster = await _infrastructure.ProxmoxClusters.AsNoTracking()
                 .SingleAsync(x => x.Id == pinnedClusterId, ct).ConfigureAwait(false);
             var address = host.HostAddress;
-            var username = (cluster.Username ?? string.Empty).Split('@')[0];
+            var username = BareProx.Services.ProxmoxSshAccess.Username(cluster);
             var password = _encryption.Decrypt(cluster.PasswordHash);
             if (host.ClusterId != pinnedClusterId ||
                 !string.Equals(host.Hostname, verifiedProxmoxNode, StringComparison.Ordinal) ||
                 string.IsNullOrWhiteSpace(address) || string.IsNullOrWhiteSpace(username) ||
-                string.IsNullOrWhiteSpace(password) ||
+                (!cluster.UseSshKey && string.IsNullOrWhiteSpace(password)) ||
                 connectedProxmoxSftp.ConnectionInfo.Host != address ||
                 connectedPublishSsh!.ConnectionInfo.Host != address ||
                 connectedProxmoxSftp.ConnectionInfo.Username != username ||
@@ -346,11 +346,11 @@ public sealed class NativeQcow2AutomatedImportCoordinator
                         {
                         ct.ThrowIfCancellationRequested();
                         var disk = requestedDisks[index];
-                        // Each constructor owns fresh PasswordConnectionInfo
+                        // Each constructor owns fresh ConnectionInfo
                         // and authentication method state. No connection
                         // information is shared across live disk transports.
-                        using var diskSftp = new SftpClient(address, username, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
-                        using var diskSsh = new SshClient(address, username, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+                        using var diskSftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+                        using var diskSsh = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
                         await NativeSshConnect.ConnectAsync(diskSsh, ct);
                         await NativeSshConnect.ConnectAsync(diskSftp, ct);
                         await CheckedSourceOffAsync(ct).ConfigureAwait(false);

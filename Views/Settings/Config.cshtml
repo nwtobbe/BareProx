@@ -258,35 +258,49 @@
         </div>
 
         <!-- ===== Pane: NOTIFICATIONS ===== -->
-        <div class="pane form-content-width @(initialPane == "notifications" ? "active" : "")" data-pane="notifications">
-            <h4 class="mb-3">Notifications</h4>
+        <div class="pane @(initialPane == "notifications" ? "active" : "")" data-pane="notifications" style="max-width: 64rem;">
+            <h4 class="mb-1">Notifications</h4>
+            <p class="text-muted mb-4">Configure email delivery and choose which BareProx events send notifications.</p>
 
-            @using (Html.BeginForm("SaveEmailSettings", "Settings", FormMethod.Post, new { @class = "mb-3", data_dirty_guard = "" }))
+            @using (Html.BeginForm("SaveEmailSettings", "Settings", FormMethod.Post, new { @class = "mb-3", data_dirty_guard = "", data_dirty_compare = "" }))
             {
                 @Html.AntiForgeryToken()
 
-                <div class="form-check form-switch mb-3" value="false">
-                    <input class="form-check-input" type="checkbox" id="Email_Enabled" name="Email.Enabled" value="true" @(Model.Email?.Enabled == true ? "checked" : "") />
-                    <label class="form-check-label" for="Email_Enabled">Enable email notifications</label>
-                </div>
+                <section class="card mb-3" aria-labelledby="emailNotificationsHeading">
+                    <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+                        <div>
+                            <h5 class="h6 mb-1" id="emailNotificationsHeading">Email notifications</h5>
+                            <p class="small text-muted mb-0">Send operational alerts and job results by email.</p>
+                        </div>
+                        <div class="form-check form-switch mb-0">
+                            <input class="form-check-input" type="checkbox" id="Email_Enabled" name="Email.Enabled" value="true" @(Model.Email?.Enabled == true ? "checked" : "") />
+                            <label class="form-check-label" for="Email_Enabled">Enable email notifications</label>
+                        </div>
+                    </div>
+                </section>
 
-                <div id="email-settings-fields" class="border rounded p-3 bg-light @(Model.Email?.Enabled == true ? "" : "d-none")">
-                    <div class="row g-3">
+                <div id="email-settings-fields" class="@(Model.Email?.Enabled == true ? "" : "d-none")">
+                    <section class="card mb-3" aria-labelledby="emailSmtpHeading">
+                        <div class="card-header">
+                            <h5 class="h6 mb-0" id="emailSmtpHeading">SMTP connection</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
                         <div class="col-md-6">
                             <label for="Email_SmtpHost" class="form-label">SMTP Server</label>
-                            <input class="form-control field-lg" id="Email_SmtpHost" name="Email.SmtpHost" value="@Model.Email?.SmtpHost" />
+                            <input class="form-control" id="Email_SmtpHost" name="Email.SmtpHost" value="@Model.Email?.SmtpHost" />
                             @Html.ValidationMessage("Email.SmtpHost", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-3">
                             <label for="Email_SmtpPort" class="form-label">Port</label>
-                            <input type="number" class="form-control field-xs" id="Email_SmtpPort" name="Email.SmtpPort" value="@(Model.Email?.SmtpPort ?? 587)" min="1" />
+                            <input type="number" class="form-control" id="Email_SmtpPort" name="Email.SmtpPort" value="@(Model.Email?.SmtpPort ?? 587)" min="1" />
                             @Html.ValidationMessage("Email.SmtpPort", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-3">
                             <label for="Email_SecurityMode" class="form-label">Security</label>
-                            <select class="form-select field-sm" id="Email_SecurityMode" name="Email.SecurityMode">
+                            <select class="form-select" id="Email_SecurityMode" name="Email.SecurityMode">
                                 @{
                                     var sec = Model.Email?.SecurityMode ?? "StartTls";
                                     string Opt(string val, string text) => $"<option value=\"{val}\" {(sec == val ? "selected" : "")}>{text}</option>";
@@ -300,39 +314,54 @@
 
                         <div class="col-md-6">
                             <label for="Email_Username" class="form-label">Username</label>
-                            <input class="form-control field-md" id="Email_Username" name="Email.Username" value="@Model.Email?.Username" autocomplete="username" />
+                            <input class="form-control" id="Email_Username" name="Email.Username" value="@Model.Email?.Username" autocomplete="off" />
                             @Html.ValidationMessage("Email.Username", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-6">
                             <label for="Email_Password" class="form-label">Password / App Password</label>
                             <div class="input-group">
-                                <input type="password" class="form-control field-md" id="Email_Password" name="Email.Password" value="" placeholder="••••••••" autocomplete="current-password" />
+                                <input type="password" class="form-control" id="Email_Password" name="Email.Password" value="" placeholder="••••••••" autocomplete="new-password" />
                                 <button class="btn btn-outline-secondary" type="button" id="togglePwd">Show</button>
                             </div>
                             @Html.ValidationMessage("Email.Password", "", new { @class = "text-danger" })
                             <small class="text-muted">Leave blank to keep existing password.</small>
                         </div>
 
+                            </div>
+                        </div>
+                    </section>
+                    <section class="card mb-3" aria-labelledby="emailAddressesHeading">
+                        <div class="card-header">
+                            <h5 class="h6 mb-0" id="emailAddressesHeading">Sender and recipients</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
                         <div class="col-md-6">
                             <label for="Email_From" class="form-label">From Address</label>
-                            <input type="email" class="form-control field-lg" id="Email_From" name="Email.From" value="@Model.Email?.From" />
+                            <input type="email" class="form-control" id="Email_From" name="Email.From" value="@Model.Email?.From" />
                             @Html.ValidationMessage("Email.From", "", new { @class = "text-danger" })
                         </div>
 
                         <div class="col-md-6">
                             <label for="Email_DefaultRecipients" class="form-label">Recipients</label>
-                            <input class="form-control field-lg" id="Email_DefaultRecipients" name="Email.DefaultRecipients" value="@Model.Email?.DefaultRecipients" placeholder="tobias@example.com,alerts@example.com" />
+                            <input class="form-control" id="Email_DefaultRecipients" name="Email.DefaultRecipients" value="@Model.Email?.DefaultRecipients" placeholder="admin@example.com,alerts@example.com" />
                             <small class="text-muted">Comma-separated list.</small>
                             @Html.ValidationMessage("Email.DefaultRecipients", "", new { @class = "text-danger" })
                         </div>
-                    </div>
+                            </div>
+                        </div>
+                    </section>
 
-                    <hr />
-
-                    <label class="form-label">Notify for</label>
-                    <div class="row g-3">
-                        <div class="col-md-3">
+                    <section class="card mb-3" aria-labelledby="emailJobsHeading">
+                        <div class="card-header">
+                            <h5 class="h6 mb-0" id="emailJobsHeading">Backup and restore</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row g-3">
+                        <div class="col-md-6">
+                            <fieldset class="border rounded p-3 h-100">
+                                <legend class="float-none w-auto px-1 fs-6 mb-2">Backup</legend>
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" id="Email_OnBackupSuccess" name="Email.OnBackupSuccess" value="true" @(Model.Email?.OnBackupSuccess == true ? "checked" : "") />
                                 <label class="form-check-label" for="Email_OnBackupSuccess">Backup success</label>
@@ -347,9 +376,12 @@
                                 </select>
                                 <div class="form-text">Warnings includes failed backups.</div>
                             </div>
+                            </fieldset>
                         </div>
 
-                        <div class="col-md-3">
+                        <div class="col-md-6">
+                            <fieldset class="border rounded p-3 h-100">
+                                <legend class="float-none w-auto px-1 fs-6 mb-2">Restore</legend>
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" id="Email_OnRestoreSuccess" name="Email.OnRestoreSuccess" value="true" @(Model.Email?.OnRestoreSuccess == true ? "checked" : "") />
                                 <label class="form-check-label" for="Email_OnRestoreSuccess">Restore success</label>
@@ -358,20 +390,29 @@
                                 <input class="form-check-input" type="checkbox" id="Email_OnRestoreFailure" name="Email.OnRestoreFailure" value="true" @(Model.Email?.OnRestoreFailure == true ? "checked" : "") />
                                 <label class="form-check-label" for="Email_OnRestoreFailure">Restore failure</label>
                             </div>
+                            </fieldset>
                         </div>
+                            </div>
+                        </div>
+                    </section>
 
-                        <div class="col-md-6">
-                            <div class="form-check mb-2">
+                    <section class="card mb-3" aria-labelledby="emailAlertsHeading">
+                        <div class="card-header">
+                            <h5 class="h6 mb-0" id="emailAlertsHeading">System alerts</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="form-check form-switch mb-2">
                                 <input class="form-check-input" type="checkbox" id="Email_OnWarnings" name="Email.OnWarnings" value="true" @(Model.Email?.OnWarnings == true ? "checked" : "") />
                                 <label class="form-check-label" for="Email_OnWarnings">Warnings / System alerts</label>
-                                <div class="form-text">Choose exactly which system alerts should send email. The minimum severity below also applies; backup and restore choices are independent.</div>
-                                <div class="mt-3 border rounded p-3">
-                                    <div class="small fw-semibold mb-2">System alert email topics</div>
+                            </div>
+                            <p class="small text-muted mb-3">Choose which system alerts should send email. Minimum severity applies only to system alerts; backup and restore choices are independent.</p>
+                            <fieldset class="border rounded p-3 mb-3">
+                                <legend class="float-none w-auto px-1 fs-6 mb-2">System alert email topics</legend>
                                     @{
                                         var checkedTopics = (Model.Email?.AlertTopics ?? new List<string>())
                                             .ToHashSet(StringComparer.OrdinalIgnoreCase);
                                     }
-                                    <div class="row row-cols-1 row-cols-md-2 g-2">
+                                    <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-2">
                                         @foreach (var topic in BareProx.Services.Notifications.SystemAlertTopics.Choices)
                                         {
                                             <div class="col">
@@ -385,11 +426,10 @@
                                         }
                                     </div>
                                     <div class="form-text">A node that is offline is never automatically assumed to be in maintenance. Maintenance is indicated only when reported by Proxmox HA.</div>
-                                </div>
-                            </div>
+                            </fieldset>
 
                             <div class="row">
-                                <div class="col-8">
+                                <div class="col-sm-6">
                                     <label for="Email_MinSeverity" class="form-label">Minimum severity to notify</label>
                                     <select class="form-select field-sm" id="Email_MinSeverity" name="Email.MinSeverity">
                                         @{
@@ -404,22 +444,30 @@
                                 </div>
                             </div>
                         </div>
-                    </div>
+                    </section>
                 </div>
 
-                <button type="submit" class="btn btn-primary mt-3">Save email settings</button>
+                <div class="d-flex justify-content-end">
+                    <button type="submit" class="btn btn-primary">Save email settings</button>
+                </div>
             }
 
             @using (Html.BeginForm("SendTestEmail", "Settings", FormMethod.Post, new { @class = "mt-2" }))
             {
                 @Html.AntiForgeryToken()
-                <div id="email-test" class="@(Model.Email?.Enabled == true ? "" : "d-none")">
-                    <div class="input-group field-lg">
-                        <input type="email" class="form-control field-lg" name="to" placeholder="Send test email to…" />
-                        <button type="submit" class="btn btn-outline-primary">Send Test Email</button>
+                <section id="email-test" class="card @(Model.Email?.Enabled == true ? "" : "d-none")" aria-labelledby="emailTestHeading">
+                    <div class="card-header">
+                        <h5 class="h6 mb-0" id="emailTestHeading">Test email</h5>
                     </div>
-                    <small class="text-muted">Uses the saved SMTP settings above.</small>
-                </div>
+                    <div class="card-body">
+                        <p class="small text-muted mb-3">Uses the saved SMTP settings above. Save changes before sending a test.</p>
+                        <label class="form-label" for="emailTestRecipient">Test recipient</label>
+                        <div class="input-group field-lg flex-wrap">
+                            <input type="email" class="form-control" id="emailTestRecipient" name="to" placeholder="Send test email to…" />
+                            <button type="submit" class="btn btn-outline-primary">Send Test Email</button>
+                        </div>
+                    </div>
+                </section>
             }
         </div>
 
@@ -635,6 +683,7 @@
             }
             emailToggle?.addEventListener('change', updateEmailVisibility);
             updateEmailVisibility();
+            window.BareProxDirtyGuard?.reset(emailToggle);
 
             // Show/Hide password
             const togglePwdBtn = document.getElementById('togglePwd');

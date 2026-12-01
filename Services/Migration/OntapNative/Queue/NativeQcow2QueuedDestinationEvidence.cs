@@ -298,13 +298,13 @@ public sealed class NativeQcow2QueuedMountEvidenceService
             .SingleAsync(x => x.Id == target.ProxmoxHostId, ct).ConfigureAwait(false);
         var cluster = await _infrastructure.ProxmoxClusters.AsNoTracking()
             .SingleAsync(x => x.Id == target.ClusterId, ct).ConfigureAwait(false);
-        var user = (cluster.Username ?? "").Split('@')[0];
+        var user = BareProx.Services.ProxmoxSshAccess.Username(cluster);
         if (string.IsNullOrWhiteSpace(host.HostAddress) ||
             string.IsNullOrWhiteSpace(user) ||
-            string.IsNullOrWhiteSpace(cluster.PasswordHash))
+            (!cluster.UseSshKey && string.IsNullOrWhiteSpace(cluster.PasswordHash)))
             throw new InvalidDataException("Configured Proxmox SSH credentials are incomplete.");
-        var password = _encryption.Decrypt(cluster.PasswordHash);
-        if (string.IsNullOrEmpty(password))
+        var password = cluster.UseSshKey ? null : _encryption.Decrypt(cluster.PasswordHash);
+        if ((!cluster.UseSshKey && string.IsNullOrEmpty(password)))
             throw new InvalidDataException("Configured Proxmox SSH password is empty.");
 
         // A stored host address proves only WHERE SSH was sent.
@@ -323,7 +323,7 @@ public sealed class NativeQcow2QueuedMountEvidenceService
 
         var paths = NativeQcow2AttemptPaths.Create(
             target.Vmid, 0, target.StorageIdentifier, attemptId);
-        using var proxmox = new SshClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var proxmox = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
         ct.ThrowIfCancellationRequested();
         await NativeSshConnect.ConnectAsync(proxmox, ct);
         try
@@ -378,7 +378,7 @@ public sealed class NativeQcow2QueuedMountEvidenceService
             {
                 var sourceDisks = NativeQcow2QueuedDiskSourceParser.Parse(
                     item.DisksJson);
-                using var sftp = new SftpClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+                using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
                 ct.ThrowIfCancellationRequested();
                 await NativeSshConnect.ConnectAsync(sftp, ct);
                 try

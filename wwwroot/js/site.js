@@ -50,6 +50,7 @@
 // Opt-in unsaved settings and long-running browser operations.
 (() => {
     const dirty = new Set(), busy = new Set();
+    const baselines = new WeakMap();
     function warn(event) {
         if (!dirty.size && !busy.size) return;
         event.preventDefault();
@@ -60,15 +61,41 @@
         if (dirty.size || busy.size) window.addEventListener('beforeunload', warn);
     }
     function owner(node) { return node?.closest?.('[data-dirty-guard]'); }
+    // Value comparison is opt-in for stable forms. Dynamic editors and explicit
+    // mark() calls retain the existing conservative dirty protection.
+    function snapshot(root) {
+        return JSON.stringify(Array.from(root.querySelectorAll('input, select, textarea'))
+            .filter(control => !control.matches('[data-dirty-ignore], input[type="hidden"], input[type="button"], input[type="submit"], input[type="reset"], input[type="image"]'))
+            .map(control => [control.id, control.name, control.type,
+                control.type === 'checkbox' || control.type === 'radio' ? control.checked :
+                control instanceof HTMLSelectElement ? Array.from(control.selectedOptions, option => option.value) :
+                control.type === 'file' ? Array.from(control.files || [], file => [file.name, file.size, file.lastModified]) :
+                control.value]));
+    }
     window.BareProxDirtyGuard = {
         mark(node) { const root = owner(node); if (root) { dirty.add(root); sync(); } },
-        clear(node) { const root = owner(node); if (root) { dirty.delete(root); sync(); } },
+        clear(node) { const root = owner(node); if (root) { dirty.delete(root); baselines.delete(root); sync(); } },
+        reset(node) {
+            const root = owner(node);
+            if (!root) return;
+            dirty.delete(root);
+            if (root.hasAttribute('data-dirty-compare')) baselines.set(root, snapshot(root));
+            sync();
+        },
         isDirty(node) { return dirty.has(owner(node)); },
         setBusy(key, active) { if (active) busy.add(key); else busy.delete(key); sync(); }
     };
     for (const type of ['input', 'change']) document.addEventListener(type, event => {
-        if (event.isTrusted && !event.target.matches('[data-dirty-ignore]'))
-            window.BareProxDirtyGuard.mark(event.target);
+        if (!event.isTrusted || event.target.matches('[data-dirty-ignore]')) return;
+        const root = owner(event.target);
+        if (!root) return;
+        // Password managers and browser form restoration can emit trusted
+        // changes in inactive settings panes and closed modals. Never arm a
+        // new warning from those events; retain any existing dirty state.
+        if (root.closest('.pane[data-pane]:not(.active), .modal:not(.show), [hidden], .d-none')) return;
+        if (baselines.has(root) && snapshot(root) === baselines.get(root)) dirty.delete(root);
+        else dirty.add(root);
+        sync();
     });
     window.addEventListener('submit', event => {
         // Form-level validation and AJAX handlers execute before this listener.

@@ -71,8 +71,7 @@ public partial class RestoreService
         var refs = sections.SelectMany(s => ReadRestoreVolumes(s.Settings, backup.VMID)).Distinct().ToArray();
         if (refs.Length == 0 || refs.Select(x => x.Storage).Distinct(StringComparer.Ordinal).Count() != 1)
             throw new InvalidOperationException("Cannot verify the selected primary datastore.");
-        using var ssh = new SshClient(host.HostAddress, cluster.Username.Split('@')[0],
-            services.GetRequiredService<IEncryptionService>().Decrypt(cluster.PasswordHash));
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, services.GetRequiredService<IEncryptionService>());
         await ssh.ConnectAsync(ct);
         if (!string.Equals(await RunRestoreCommandAsync(ssh, "hostname -s", ct), host.Hostname,
             StringComparison.OrdinalIgnoreCase))

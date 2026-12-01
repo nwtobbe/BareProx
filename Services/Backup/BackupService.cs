@@ -1042,8 +1042,7 @@ namespace BareProx.Services.Backup
                                 throw new InvalidDataException("Retained VMDK backup requires all disks on the backed-up datastore.");
                             var mounts = await _volumeService.GetVolumesWithMountInfoByUuidAsync(
                                 effectiveNetappControllerId, verifiedVolume.ToString("D"), ct);
-                            using var ssh = new SshClient(vm.HostAddress, cluster!.Username.Split('@')[0],
-                                _encryption.Decrypt(cluster.PasswordHash));
+                            using var ssh = new BareProx.Services.ProxmoxSshClient(BareProx.Services.ProxmoxSshAccess.FindHost(cluster!, vm.HostAddress, vm.HostName), cluster!, _encryption);
                             await ssh.ConnectAsync(ct);
                             if (!string.Equals(await RestoreService.RunRestoreCommandAsync(ssh, "hostname -s", ct),
                                 vm.HostName, StringComparison.OrdinalIgnoreCase))
@@ -1497,8 +1496,7 @@ namespace BareProx.Services.Backup
         {
             try
             {
-                using var ssh = new SshClient(vm.HostAddress, cluster.Username.Split('@')[0],
-                    _encryption.Decrypt(cluster.PasswordHash));
+                using var ssh = new BareProx.Services.ProxmoxSshClient(BareProx.Services.ProxmoxSshAccess.FindHost(cluster!, vm.HostAddress, vm.HostName), cluster!, _encryption);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 deadline.CancelAfter(TimeSpan.FromSeconds(30));
                 await ssh.ConnectAsync(deadline.Token);

@@ -366,7 +366,7 @@ public sealed class BareProxPermissionConvention : IApplicationModelConvention
                 "GetProxmoxDiscoveryStatus" or "ApiTokenPolicy" => BareProxPermissions.InfrastructureView,
                 "Config" when !write => BareProxPermissions.SettingsView,
                 "AddCluster" or "EditCluster" or "EditClusterAuth" or "DeleteCluster" or
-                "AuthenticateCluster" or "AddHost" or "DeleteHost" or
+                "AuthenticateCluster" or "AddHost" or "DeleteHost" or "ConfigureClusterSsh" or "RecheckSshHostKey" or "ConfirmSshHostKey" or "RevokePreviousSshKeys" or
                 "StartProxmoxDiscovery" or "CreateClusterFromDiscovery" or
                 "Create" or "Edit" or "DeleteConfirmed" or "SaveSelectedStorage" or
                 "SaveNetappSelectedVolumes" => BareProxPermissions.InfrastructureManage,

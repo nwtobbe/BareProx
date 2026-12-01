@@ -30,10 +30,39 @@ namespace BareProx.Controllers;
 [Route("Settings/Logs")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class SystemLogsController(SystemLogSettings settings, LiveSystemLog log,
-    OperatorAuditTrail audit, ILogger<SystemLogsController> logger) : Controller
+    OperatorAuditTrail audit, ILogger<SystemLogsController> logger, SystemLogFiles files) : Controller
 {
     [HttpGet("")]
-    public IActionResult Index() => View(settings.Current);
+    public IActionResult Index()
+    {
+        try { ViewBag.LogFiles = files.List(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ViewBag.LogFiles = Array.Empty<SystemLogFiles.Entry>();
+            ViewBag.LogFilesError = "Log files are currently unavailable.";
+        }
+        return View(settings.Current);
+    }
+
+    [HttpGet("Download")]
+    [Authorize(Policy = BareProxPermissions.SettingsView)]
+    public IActionResult Download(string? name)
+    {
+        if (!ModelState.IsValid) return BadRequest();
+        try
+        {
+            var stream = files.Open(name);
+            if (stream == null) return NotFound("Log file not found. Refresh the log list.");
+            // FileStreamResult owns/disposes the stream. Download the original
+            // archive rather than decompressing or reading it into memory.
+            return File(stream, name!.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)
+                ? "application/gzip" : "text/plain", name);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return NotFound("Log file is no longer available. Refresh the log list.");
+        }
+    }
 
     [HttpGet("Live")]
     public IActionResult Live(Guid? instance, long after = 0, string? minimumLevel = null,

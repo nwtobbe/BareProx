@@ -294,7 +294,7 @@ namespace BareProx.Services.Proxmox.Migration
         {
             var (cluster, host) = await ResolveClusterAndHostAsync(node, ct, expectedClusterId)
                 ?? throw new InvalidOperationException($"Node '{node}' not found in any configured cluster.");
-            return new SshClient(host.HostAddress, cluster.Username.Split('@')[0], _enc.Decrypt(cluster.PasswordHash));
+            return new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
         }
 
         private static void ValidateVmidLookup(int vmid, string? destinationStorageId)
@@ -451,8 +451,8 @@ namespace BareProx.Services.Proxmox.Migration
         // ───────────────────── File/dir helpers (SSH; node-scoped) ─────────────────────
         public async Task EnsureDirectoryAsync(string node, string absPath, CancellationToken ct = default)
         {
-            var (cluster, host, sshUser, sshPass) = await GetSshTargetAsync(node, ct);
-            using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ssh.Connect();
             var cmd = ssh.CreateCommand($"mkdir -p -- {EscapeBash(absPath)}");
             var _ = cmd.Execute();
@@ -462,8 +462,8 @@ namespace BareProx.Services.Proxmox.Migration
 
         public async Task<string> ReadTextFileAsync(string node, string absPath, CancellationToken ct = default)
         {
-            var (cluster, host, sshUser, sshPass) = await GetSshTargetAsync(node, ct);
-            using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ssh.Connect();
             using var cmd = ssh.CreateCommand($"cat -- {EscapeBash(absPath)}");
             var text = cmd.Execute();
@@ -477,9 +477,7 @@ namespace BareProx.Services.Proxmox.Migration
             ValidateVmidLookup(vmid, null);
             var (cluster, host) = await ResolveClusterAndHostAsync(node, ct, clusterId)
                 ?? throw new InvalidOperationException("The selected migration destination is unavailable.");
-            var user = cluster.Username.Split('@')[0];
-            var password = _enc.Decrypt(cluster.PasswordHash);
-            using var ssh = new SshClient(host.HostAddress, user, password);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             await ssh.ConnectAsync(ct);
             if (!IsClusterVmidFree(ssh, vmid, ct))
                 throw new InvalidOperationException("The destination VMID is occupied or violates the enforced Proxmox guest ID policy.");
@@ -488,7 +486,7 @@ namespace BareProx.Services.Proxmox.Migration
                 throw new InvalidOperationException("The destination VM configuration already exists.");
             return ProxmoxMigrationRegistration.Publish(ssh, host.Hostname, vmid, configuration, () =>
             {
-                var sftp = new SftpClient(host.HostAddress, user, password);
+                var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, _enc);
                 try { sftp.Connect(); return sftp; }
                 catch { sftp.Dispose(); throw; }
             }, ct);
@@ -506,13 +504,14 @@ namespace BareProx.Services.Proxmox.Migration
 
         public async Task WriteTextFileAsync(string node, string absPath, string content, CancellationToken ct = default)
         {
-            var (cluster, host, sshUser, sshPass) = await GetSshTargetAsync(node, ct);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
 
             absPath = ToPosix(absPath);
             var dir = GetDirPosix(absPath);
 
-            var conn = new PasswordConnectionInfo(host.HostAddress, sshUser, sshPass) { Timeout = TimeSpan.FromSeconds(30) };
-            using var ssh = new SshClient(conn) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+            var conn = TimeSpan.FromSeconds(30);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+            ssh.ConnectionInfo.Timeout = conn;
             ssh.Connect();
 
             ExecOrThrow(ssh, $"mkdir -p -- {EscapeBash(dir)} && : > {EscapeBash(absPath)}");
@@ -534,9 +533,9 @@ namespace BareProx.Services.Proxmox.Migration
         {
             if (expectedBytes <= 0 || expectedBytes % 512 != 0)
                 throw new System.IO.InvalidDataException("RAW receipt has invalid virtual size.");
-            var (_, host, user, password) = await GetSshTargetAsync(node, ct);
-            using var ssh = new SshClient(host.HostAddress, user, password);
-            using var sftp = new SftpClient(host.HostAddress, user, password);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
+            using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, _enc);
             ct.ThrowIfCancellationRequested();
             ssh.Connect();
             sftp.Connect();
@@ -552,8 +551,8 @@ namespace BareProx.Services.Proxmox.Migration
 
         public async Task<bool> FileExistsAsync(string node, string absPath, CancellationToken ct = default)
         {
-            var (cluster, host, sshUser, sshPass) = await GetSshTargetAsync(node, ct);
-            using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ssh.Connect();
             using var cmd = ssh.CreateCommand($"test -e {EscapeBash(absPath)} && echo OK || echo NO");
             var result = cmd.Execute();
@@ -574,9 +573,9 @@ namespace BareProx.Services.Proxmox.Migration
 
         public async Task AddDummyDiskAsync(string node, int vmid, string storage, int slot, int sizeGiB, CancellationToken ct = default)
         {
-            var (cluster, host, sshUser, sshPass) = await GetSshTargetAsync(node, ct);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
             var cmdText = $"qm set {vmid} --scsi{slot} {EscapeBash($"{storage}:{sizeGiB}")}";
-            using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ssh.Connect();
             using var cmd = ssh.CreateCommand(cmdText);
             var _ = cmd.Execute();
@@ -606,10 +605,10 @@ namespace BareProx.Services.Proxmox.Migration
                 !Regex.IsMatch(storage, @"\A[A-Za-z][A-Za-z0-9_-]{0,63}\z"))
                 throw new ArgumentException("Invalid Proxmox EFI disk storage identifier.", nameof(storage));
 
-            var (_, host, sshUser, sshPass) = await GetSshTargetAsync(node, ct);
+            var (cluster, host) = await GetSshTargetAsync(node, ct);
             var target = $"{storage}:0,format={format}";
             var cmdText = $"qm set {vmid} --efidisk0 {EscapeBash(target)}";
-            using var ssh = new SshClient(host.HostAddress, sshUser, sshPass);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ssh.Connect();
             using var cmd = ssh.CreateCommand(cmdText);
             var _ = cmd.Execute();
@@ -740,8 +739,6 @@ namespace BareProx.Services.Proxmox.Migration
                 targets.Add(matches[0]);
             }
 
-            var sshUser = cluster.Username.Split('@')[0];
-            var sshPassword = _enc.Decrypt(cluster.PasswordHash);
             // All-CPU intersection, not just the first processor. Include
             // a bounded CPU vendor class so an Intel/AMD mixed cluster gets
             // an explicit live-migration warning. Never expose raw CPU data.
@@ -788,9 +785,8 @@ namespace BareProx.Services.Proxmox.Migration
                     return await Task.Run(() =>
                     {
                         ct.ThrowIfCancellationRequested();
-                        using var ssh = new SshClient(new PasswordConnectionInfo(
-                            target.HostAddress, sshUser, sshPassword)
-                        { Timeout = TimeSpan.FromSeconds(4) });
+                        using var ssh = new BareProx.Services.ProxmoxSshClient(target, cluster, _enc);
+                        ssh.ConnectionInfo.Timeout = TimeSpan.FromSeconds(4);
                         ssh.Connect();
                         ct.ThrowIfCancellationRequested();
                         using var query = ssh.CreateCommand(cpuProbe);
@@ -1323,7 +1319,7 @@ namespace BareProx.Services.Proxmox.Migration
             // HA enrollment changes live state and requires current quorum.
             if (!await InspectHaAsync(cluster, host, ct))
                 throw new InvalidOperationException("Proxmox HA is not available on the queued cluster.");
-            using var ssh = new SshClient(host.HostAddress, cluster.Username.Split('@')[0], _enc.Decrypt(cluster.PasswordHash));
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _enc);
             ssh.Connect();
             string Run(string command)
             {
@@ -1369,18 +1365,16 @@ namespace BareProx.Services.Proxmox.Migration
         }
 
         /// <summary>
-        /// Returns SSH connection tuple (cluster, host, sshUser, sshPass) for the specified node.
+        /// Returns the configured cluster and host for the specified node.
         /// Throws if node cannot be resolved.
         /// </summary>
-        private async Task<(ProxmoxCluster Cluster, ProxmoxHost Host, string SshUser, string SshPass)> GetSshTargetAsync(string node, CancellationToken ct)
+        private async Task<(ProxmoxCluster Cluster, ProxmoxHost Host)> GetSshTargetAsync(string node, CancellationToken ct)
         {
             var resolved = await ResolveClusterAndHostAsync(node, ct)
                 ?? throw new InvalidOperationException($"Node '{node}' not found in any configured cluster.");
 
             var (cluster, host) = resolved;
-            var sshUser = cluster.Username.Split('@')[0];
-            var sshPass = _enc.Decrypt(cluster.PasswordHash);
-            return (cluster, host, sshUser, sshPass);
+            return (cluster, host);
         }
 
         private static void ExecOrThrow(SshClient ssh, string command)

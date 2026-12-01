@@ -96,6 +96,18 @@ namespace BareProx.Models
         public DateTime? ApiTokenExpiresUtc { get; set; }
         public int? ApiTokenLifetimeDays { get; set; }
         public int ApiTokenRenewBeforeMinutes { get; set; } = 59;
+        // SSH authentication is independent of the cluster API credentials.
+        public bool UseSshKey { get; set; }
+        public bool GenerateSshKeyOnFirstHost { get; set; }
+        // Persist manual setup's source restriction until first-host enrollment completes.
+        public string? SshFirstHostSourceAddress { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore]
+        public string? SshCredentialEnc { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore, Newtonsoft.Json.JsonIgnore]
+        public string? SshPendingCredentialEnc { get; set; }
+        public string? SshPublicKey { get; set; }
+        public string? SshKeyFingerprint { get; set; }
+        public string? SshPreviousPublicKeys { get; set; }
         public ICollection<ProxmoxHost> Hosts { get; set; } = new List<ProxmoxHost>();
     }
 
@@ -110,6 +122,7 @@ namespace BareProx.Models
         public string? TicketEnc { get; set; }
         public string? CsrfEnc { get; set; }
         public DateTime? TicketIssuedUtc { get; set; }
+        public string? SshHostFingerprint { get; set; }
     }
     public class ProxSelectedStorage
     {

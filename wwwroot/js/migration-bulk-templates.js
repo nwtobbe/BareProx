@@ -182,7 +182,7 @@
         button.append(icon);
         button.addEventListener('click', () => void refreshSourceStatus(row));
         title.append(button);
-        const feedback = element('p', 'small text-body-secondary mb-0');
+        const feedback = element('p', 'small text-muted mb-0');
         feedback.setAttribute('role', 'status');
         heading.append(title, feedback);
         return { heading, name, button, feedback };
@@ -195,7 +195,7 @@
             view.button.disabled = !!disabled;
             view.feedback.textContent = row.sourceRefreshMessage || '';
             view.feedback.classList.toggle('text-danger', row.sourceRefreshFailed === true);
-            view.feedback.classList.toggle('text-body-secondary', row.sourceRefreshFailed !== true);
+            view.feedback.classList.toggle('text-muted', row.sourceRefreshFailed !== true);
         }
     }
 
@@ -264,7 +264,7 @@
         nameCell.append(row.sourceHeading.heading);
         const datastoreCell = element('td');
         datastoreCell.append(element('div', 'fw-medium', target.storageIdentifier),
-            element('div', 'small text-body-secondary', [target.clusterName, target.hostName].filter(Boolean).join(' · ')));
+            element('div', 'small text-muted', [target.clusterName, target.hostName].filter(Boolean).join(' · ')));
         tr.append(cell, nameCell, datastoreCell, element('td', '', guestOs), powerCell, element('td', 'text-end', nicList.length), sourceStatus);
         sourceBody.append(tr);
         rows.push(row);
@@ -343,7 +343,7 @@
 
     function addNicTable(card, row) {
         if (!row.nics.length) {
-            card.append(element('p', 'text-body-secondary small mb-0', 'No source NICs detected.'));
+            card.append(element('p', 'text-muted small mb-0', 'No source NICs detected.'));
             return;
         }
         const wrapper = element('div', 'table-responsive');
@@ -484,7 +484,7 @@
             }
         }
         row.tagNotice.textContent = message;
-        row.tagNotice.className = 'small mb-2 ' + (warning ? 'text-warning' : 'text-body-secondary');
+        row.tagNotice.className = 'small mb-2 ' + (warning ? 'text-warning' : 'text-muted');
         row.tagNotice.hidden = !message;
         row.tagRetry.hidden = !tags || !state?.failed;
     }
@@ -530,18 +530,18 @@
                 });
                 heading.append(remove);
             }
-            card.append(heading, element('p', 'small text-body-secondary', targetLabel(row.target)));
+            card.append(heading, element('p', 'small text-muted', targetLabel(row.target)));
             const disks = first(row.vm, 'disks', 'Disks') || [];
             const bootPath = String(first(disks[0], 'source', 'Source') || '');
             const bootDisk = bootPath.split(/[\\/]/).pop();
             const mode = diskModes[plan?.options?.DiskMode ?? 0];
-            card.append(element('p', 'small text-body-secondary mb-2',
+            card.append(element('p', 'small text-muted mb-2',
                 plan ? [plan.name, plan.migrationMode, mode, bootDisk ? 'Boot disk: ' + bootDisk : 'No disks detected'].join(' · ') :
                     'Choose a ' + row.family + ' template.'));
             row.feedback = element('p', 'small mb-2');
             row.feedback.setAttribute('role', 'status');
             card.append(row.feedback);
-            row.tagNotice = element('p', 'small mb-2 text-body-secondary');
+            row.tagNotice = element('p', 'small mb-2 text-muted');
             row.tagNotice.setAttribute('role', 'status');
             row.tagNotice.hidden = true;
             row.tagRetry = element('button', 'btn btn-sm btn-outline-secondary mb-2', 'Retry tag policy');
@@ -711,7 +711,7 @@
                     : 'Credentials not checked yet.';
                 row.credentialFeedback.className = 'small mb-3 bulk-credential-result ' +
                     (checking ? 'is-checking' : verified ? 'text-success fw-semibold' :
-                        failed || expired ? 'text-danger fw-semibold' : 'text-body-secondary');
+                        failed || expired ? 'text-danger fw-semibold' : 'text-muted');
                 setActivityStatus(row.credentialFeedback, credentialMessage, checking || waiting, checking);
             }
             if (!row.feedback?.isConnected) continue;
@@ -727,7 +727,7 @@
             if (row.feedback.textContent !== message) row.feedback.textContent = message;
             row.feedback.className = 'small mb-2 ' +
                 (ready ? 'text-success fw-semibold' :
-                    blockingError ? 'text-danger fw-semibold' : 'text-body-secondary');
+                    blockingError ? 'text-danger fw-semibold' : 'text-muted');
         }
         for (const row of pending)
             if (row.checkLogin) {

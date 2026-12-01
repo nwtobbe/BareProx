@@ -31,8 +31,7 @@ public partial class RestoreService
     internal static async Task<bool> ReadGuestIdentitySupportAsync(ProxmoxCluster cluster,
         ProxmoxHost host, IEncryptionService encryption, CancellationToken ct)
     {
-        using var ssh = new SshClient(host.HostAddress, cluster.Username.Split('@')[0],
-            encryption.Decrypt(cluster.PasswordHash));
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption);
         await ssh.ConnectAsync(ct);
         if (!string.Equals(await RunRestoreCommandAsync(ssh, "hostname -s", ct), host.Hostname,
             StringComparison.OrdinalIgnoreCase))

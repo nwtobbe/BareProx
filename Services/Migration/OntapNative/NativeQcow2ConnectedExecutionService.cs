@@ -470,13 +470,13 @@ public sealed class NativeQcow2ConnectedExecutionService
         if (string.IsNullOrWhiteSpace(address) || string.IsNullOrWhiteSpace(node) ||
             !string.Equals(node, options.VerifiedProxmoxNode, StringComparison.Ordinal))
             throw new InvalidOperationException("Selected Proxmox node changed since native preflight.");
-        var user = (cluster.Username ?? "").Split('@')[0];
+        var user = BareProx.Services.ProxmoxSshAccess.Username(cluster);
         if (string.IsNullOrWhiteSpace(user))
             throw new InvalidOperationException("Proxmox SSH username not configured.");
         var password = _encryption.Decrypt(cluster.PasswordHash);
 
-        using var ssh = new SshClient(address, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
-        using var sftp = new SftpClient(address, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, _encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
         using var ontap = await _ontap.OpenForQueuedVolumeAsync(
             configuredOntapControllerId, queuedVm, options.ExpectedOntapVolumeUuid, ct)
             .ConfigureAwait(false);

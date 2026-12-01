@@ -93,13 +93,13 @@ internal sealed class RetainedVmdkSourceDetach(
                 h => h.Id == target.ProxmoxHostId && h.ClusterId == target.ClusterId, token);
             var cluster = await infrastructure.ProxmoxClusters.AsNoTracking().SingleAsync(
                 c => c.Id == target.ClusterId, token);
-            var user = (cluster.Username ?? "").Split('@')[0];
-            var password = encryption.Decrypt(cluster.PasswordHash);
+            var user = ProxmoxSshAccess.Username(cluster);
+            
             if (string.IsNullOrWhiteSpace(host.Hostname) || string.IsNullOrWhiteSpace(host.HostAddress) ||
-                string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password))
+                string.IsNullOrWhiteSpace(user))
                 throw new InvalidOperationException("Proxmox SSH connection details are incomplete.");
 
-            using var ssh = new SshClient(host.HostAddress, user, password);
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption);
             ssh.ConnectionInfo.Timeout = TimeSpan.FromSeconds(20);
             await NativeSshConnect.ConnectAsync(ssh, token);
             string hostnameCommand = host.Hostname.Contains('.') ? "/bin/hostname -f" : "/bin/hostname -s";

@@ -92,9 +92,9 @@ public sealed class NativeRawCutoverCoordinator(MigrationStoreDbContext store,
             host.Hostname.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
             throw new InvalidDataException("A configured Proxmox node identity is required.");
         var cluster = await infrastructure.ProxmoxClusters.AsNoTracking().SingleAsync(x => x.Id == selection.ClusterId, ct);
-        string user = (cluster.Username ?? "").Split('@')[0];
+        var user = BareProx.Services.ProxmoxSshAccess.Username(cluster);
         string password = encryption.Decrypt(cluster.PasswordHash);
-        if (string.IsNullOrWhiteSpace(user) || string.IsNullOrEmpty(password) ||
+        if (string.IsNullOrWhiteSpace(user) || (!cluster.UseSshKey && string.IsNullOrEmpty(password)) ||
             string.IsNullOrWhiteSpace(host.HostAddress))
             throw new InvalidDataException("Configured Proxmox connection is incomplete.");
         HttpClient? ontap = null;
@@ -120,14 +120,14 @@ public sealed class NativeRawCutoverCoordinator(MigrationStoreDbContext store,
             if (!Guid.TryParse(clusterId, out var clusterGuid) || clusterGuid == Guid.Empty)
                 throw new InvalidDataException("ONTAP cluster identity is missing.");
             ct.ThrowIfCancellationRequested();
-            ssh = new SshClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+            ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
             await NativeSshConnect.ConnectAsync(ssh, ct);
             using var hostname = ssh.CreateCommand(host.Hostname.Contains('.') ? "/bin/hostname -f" : "/bin/hostname -s");
             hostname.CommandTimeout = TimeSpan.FromSeconds(20);
             if (!string.Equals(hostname.Execute().Trim(), host.Hostname, StringComparison.OrdinalIgnoreCase) ||
                 hostname.ExitStatus != 0)
                 throw new InvalidDataException("Actual Proxmox node differs from the selected node.");
-            sftp = new SftpClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+            sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
             await NativeSshConnect.ConnectAsync(sftp, ct);
             var mounts = ProxmoxNfsMountEvidenceReader.Parse(
                 ProxmoxMountInfoFetcher.ReadFromConnectedProxmox(ssh));
@@ -139,8 +139,8 @@ public sealed class NativeRawCutoverCoordinator(MigrationStoreDbContext store,
                 SourceRoot = sourceMount.MountPoint,
                 // Each worker builds its own PasswordConnectionInfo instead
                 // of reusing the parent SFTP/SSH ConnectionInfo object.
-                CreateDiskSftp = () => new SftpClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) },
-                CreateDiskSsh = () => new SshClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) }
+                CreateDiskSftp = () => new BareProx.Services.ProxmoxSftpClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) },
+                CreateDiskSsh = () => new BareProx.Services.ProxmoxSshClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) }
             };
         }
         catch { sftp?.Dispose(); ssh?.Dispose(); ontap?.Dispose(); throw; }

@@ -27,10 +27,11 @@
     ViewData["Title"] = "Migration queue jobs";
 }
 
+<div class="migration-bulk-jobs">
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
     <div>
         <h1 class="mb-1">Migration queue jobs</h1>
-        <p class="text-body-secondary mb-0">Track submissions as they wait or add VMs to the migration queue. Press Play in Migration when you’re ready to start the VMs.</p>
+        <p class="text-muted mb-0">Track submissions as they wait or add VMs to the migration queue. Press Play in Migration when you’re ready to start the VMs.</p>
     </div>
     <div class="d-flex flex-wrap gap-2">
         @if (canQueueMigrations)
@@ -45,7 +46,9 @@
      data-progress-url="@Url.Action("BulkTemplateJobProgress", "Migration", new { id = Model.SelectedId })">
     <partial name="_BulkTemplateJobs" model="Model" />
 </div>
-<p id="bulk-queue-jobs-feedback" class="small text-body-secondary mt-2" role="status"></p>
+<p id="bulk-queue-jobs-feedback" class="small text-muted mt-2" role="status"></p>
+
+</div>
 
 @section Scripts {
     <script src="~/js/migration-bulk-template-jobs.js" asp-append-version="true"></script>

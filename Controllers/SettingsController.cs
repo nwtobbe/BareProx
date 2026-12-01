@@ -124,7 +124,11 @@ namespace BareProx.Controllers
             string ClusterName,
             string Username,
             string Password,
-            List<DiscoveryNodeDto> Nodes
+            List<DiscoveryNodeDto> Nodes,
+            string? SshMode = null,
+            string? SshPrivateKey = null,
+            string? SshPassphrase = null,
+            string? SshSourceAddress = null
         );
 
         public record DiscoveryNodeDto(
@@ -829,6 +833,25 @@ namespace BareProx.Controllers
                 allowTicketLogin: checkNow));
         }
 
+        private async Task<string> VerifyPasswordSshPinsAsync(int clusterId, CancellationToken ct)
+        {
+            await MigrationQueueControlGate.Sync.WaitAsync(ct);
+            try
+            {
+                _context.ChangeTracker.Clear();
+                var cluster = await _context.ProxmoxClusters.Include(c => c.Hosts)
+                    .SingleOrDefaultAsync(c => c.Id == clusterId, ct);
+                if (cluster == null || cluster.UseSshKey) return "";
+                if (!ProxmoxSshEnrollment.IsRootApiLogin(cluster.Username))
+                    return " Warning: SSH is unavailable until a pre-authorized root key is imported and verified. " +
+                        ProxmoxSshEnrollment.GenerationRequiresRootHint;
+                if (cluster.Hosts.Count == 0) return "";
+                return " " + await ProxmoxSshEnrollment.ConfigureAsync(_context, cluster,
+                    _encryptionService, "verify-password", null, null, ct);
+            }
+            finally { MigrationQueueControlGate.Sync.Release(); }
+        }
+
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> AuthenticateCluster(int id, CancellationToken ct)
@@ -846,7 +869,7 @@ namespace BareProx.Controllers
             }
 
             TempData["Message"] = success
-                ? "Authentication successful."
+                ? "Authentication successful." + await VerifyPasswordSshPinsAsync(id, ct)
                 : "Authentication failed.";
             return RedirectToAction(nameof(ProxmoxHub), new { selectedId = id, tab = "edit" });
         }
@@ -854,7 +877,9 @@ namespace BareProx.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> AddCluster(string name, string username, string password, CancellationToken ct)
+        public async Task<IActionResult> AddCluster(string name, string username, string password, CancellationToken ct,
+            string? sshMode = null, string? sshSourceAddress = null,
+            string? sshPrivateKey = null, string? sshPassphrase = null)
         {
             // Single-cluster guard (your UI is single-cluster mode)
             var existingCount = await _context.ProxmoxClusters.CountAsync(ct);
@@ -871,6 +896,45 @@ namespace BareProx.Controllers
 
             var userTrim = string.IsNullOrWhiteSpace(username) ? "root@pam" : username.Trim();
             var pwd = password ?? string.Empty;
+            bool rootLogin = ProxmoxSshEnrollment.IsRootApiLogin(userTrim);
+            string requestedMode = sshMode ?? (rootLogin ? "generate" : "import");
+            if (!rootLogin && (requestedMode is "generate" or "password"))
+            {
+                TempData["Message"] = ProxmoxSshEnrollment.GenerationRequiresRootHint;
+                return RedirectToAction(nameof(ProxmoxHub));
+            }
+            if (requestedMode is not ("generate" or "password" or "import"))
+            {
+                TempData["Message"] = "Select a valid SSH authentication method.";
+                return RedirectToAction(nameof(ProxmoxHub));
+            }
+            bool generate = rootLogin && requestedMode == "generate";
+            string? firstHostSource = null;
+            if (generate)
+            {
+                try { firstHostSource = ProxmoxSshAccess.NormalizeSourceAddress(sshSourceAddress); }
+                catch (InvalidOperationException ex)
+                {
+                    TempData["Message"] = ex.Message;
+                    return RedirectToAction(nameof(ProxmoxHub));
+                }
+            }
+
+            ProxmoxSshAccess.Credential? importedKey = null;
+            if (requestedMode == "import")
+            {
+                if (string.IsNullOrWhiteSpace(sshPrivateKey))
+                {
+                    TempData["Message"] = "Enter the pre-authorized root SSH private key.";
+                    return RedirectToAction(nameof(ProxmoxHub));
+                }
+                try { importedKey = ProxmoxSshAccess.Prepare(sshPrivateKey, sshPassphrase); }
+                catch (Exception)
+                {
+                    TempData["Message"] = "Invalid SSH private key or passphrase.";
+                    return RedirectToAction(nameof(ProxmoxHub));
+                }
+            }
 
             // Token defaults
             var lifetimeDays = 180;                           // ~6 months
@@ -887,6 +951,8 @@ namespace BareProx.Controllers
                 Name = clusterName,
                 Username = userTrim,
                 PasswordHash = _encryptionService.Encrypt(pwd),
+                GenerateSshKeyOnFirstHost = generate,
+                SshFirstHostSourceAddress = firstHostSource,
 
                 // removed: LastStatus / LastChecked
                 UseApiToken = true,
@@ -895,8 +961,19 @@ namespace BareProx.Controllers
                 ApiTokenRenewBeforeMinutes = renewBeforeMinutes
             };
 
-            _context.ProxmoxClusters.Add(cluster);
-            await _context.SaveChangesAsync(ct);
+            // Persist the cluster and staged import together; the first host
+            // must verify the imported key before it becomes active.
+            await using (var setupTx = await _context.Database.BeginTransactionAsync(ct))
+            {
+                _context.ProxmoxClusters.Add(cluster);
+                await _context.SaveChangesAsync(ct);
+                if (importedKey != null)
+                {
+                    cluster.SshPendingCredentialEnc = ProxmoxSshAccess.Protect(cluster, importedKey, _encryptionService);
+                    await _context.SaveChangesAsync(ct);
+                }
+                await setupTx.CommitAsync(ct);
+            }
 
             // Write initial status to Query DB
             await UpsertClusterStatusAsync(
@@ -909,9 +986,10 @@ namespace BareProx.Controllers
 
             var success = await _proxmoxAuthenticator.AuthenticateAndStoreTokenCidAsync(cluster.Id, ct);
 
-            TempData["Message"] = success
+            TempData["Message"] = (success
                 ? $"Cluster \"{cluster.Name}\" added and authenticated. Now add hosts to complete configuration."
-                : $"Cluster \"{cluster.Name}\" added, but authentication failed. Please verify credentials.";
+                : $"Cluster \"{cluster.Name}\" added, but authentication failed. Please verify credentials.")
+                + (importedKey == null ? "" : " Imported root key is staged securely. Add a host to verify and activate it.");
 
             return RedirectToAction(nameof(ProxmoxHub), new { selectedId = cluster.Id, tab = "storage" });
         }
@@ -984,7 +1062,8 @@ namespace BareProx.Controllers
         {
             if (!await _context.ProxmoxClusters.AnyAsync(x => x.Id == cluster.Id, ct)) return NotFound();
             var result = await _proxmoxAuthenticator.EditCredentialsAsync(cluster.Id, cluster.Username, cluster.PasswordHash, ct);
-            TempData["Message"] = result.Message;
+            TempData["Message"] = result.Message +
+                (result.Success ? await VerifyPasswordSshPinsAsync(cluster.Id, ct) : "");
             return RedirectToAction(nameof(ProxmoxHub), new { selectedId = cluster.Id, tab = "edit" });
         }
 
@@ -1042,6 +1121,175 @@ namespace BareProx.Controllers
 
         [HttpPost]
         [ValidateAntiForgeryToken]
+        [Authorize(Policy = BareProxPermissions.InfrastructureManage)]
+        public async Task<IActionResult> ConfigureClusterSsh(int clusterId, string mode,
+            string? privateKey, string? passphrase, CancellationToken ct, string? sourceAddress = null)
+        {
+            await MigrationQueueControlGate.Sync.WaitAsync(ct);
+            try
+            {
+                var cluster = await _context.ProxmoxClusters.Include(c => c.Hosts)
+                    .SingleOrDefaultAsync(c => c.Id == clusterId, ct);
+                if (cluster == null) return NotFound();
+                TempData["Message"] = await ProxmoxSshEnrollment.ConfigureAsync(_context, cluster,
+                    _encryptionService, mode, privateKey, passphrase, ct, sourceAddress);
+                return RedirectToAction(nameof(ProxmoxHub), new { selectedId = clusterId, tab = "edit" });
+            }
+            finally { MigrationQueueControlGate.Sync.Release(); }
+        }
+
+        private sealed record SshPinConfirmation(int HostId, int ClusterId, string Address,
+            string? Node, string? OldPin, string NewPin, string UserId, bool KeyMode,
+            string? KeyFingerprint, string CredentialRevision, DateTimeOffset Expires);
+
+        private static string SshCredentialRevision(ProxmoxCluster cluster) =>
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+                {
+                    cluster.UseSshKey, cluster.Username, cluster.PasswordHash, cluster.SshCredentialEnc
+                }))));
+
+        private IDataProtector SshPinProtector() => HttpContext.RequestServices
+            .GetRequiredService<IDataProtectionProvider>().CreateProtector("BareProx.SshPinConfirmation.v1");
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Authorize(Policy = BareProxPermissions.InfrastructureManage)]
+        public async Task<IActionResult> RecheckSshHostKey(int hostId, CancellationToken ct)
+        {
+            var host = await _context.ProxmoxHosts.AsNoTracking().Include(h => h.Cluster)
+                .SingleOrDefaultAsync(h => h.Id == hostId, ct);
+            if (host == null) return NotFound();
+            var actor = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (string.IsNullOrEmpty(actor)) return Forbid();
+            OperatorAuditTrail.SetTarget(HttpContext, $"Proxmox SSH host {host.Hostname} ({host.HostAddress})");
+            try
+            {
+                string offered = await ProxmoxSshAccess.ProbeFingerprintAsync(host, ct);
+                var proof = new SshPinConfirmation(host.Id, host.ClusterId, host.HostAddress,
+                    host.Hostname, host.SshHostFingerprint, offered, actor,
+                    host.Cluster.UseSshKey, host.Cluster.SshKeyFingerprint,
+                    SshCredentialRevision(host.Cluster), DateTimeOffset.UtcNow.AddMinutes(5));
+                OperatorAuditTrail.SetOutcome(HttpContext, "Fingerprint preview only; no pin changed");
+                return Json(new { oldFingerprint = host.SshHostFingerprint, newFingerprint = offered,
+                    host = host.Hostname, address = host.HostAddress,
+                    token = SshPinProtector().Protect(JsonSerializer.Serialize(proof)) });
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception)
+            {
+                return BadRequest(new { error = "Could not read the SSH host key. No pin was changed." });
+            }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Authorize(Policy = BareProxPermissions.InfrastructureManage)]
+        public async Task<IActionResult> ConfirmSshHostKey(int hostId, string token, bool confirmed, CancellationToken ct)
+        {
+            if (!confirmed || string.IsNullOrWhiteSpace(token) || token.Length > 8192)
+                return BadRequest(new { error = "Explicit SSH fingerprint confirmation is required." });
+            SshPinConfirmation? proof;
+            try { proof = JsonSerializer.Deserialize<SshPinConfirmation>(SshPinProtector().Unprotect(token)); }
+            catch { return BadRequest(new { error = "Fingerprint confirmation expired or is invalid. Re-check the host." }); }
+            var actor = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+            if (proof is null || string.IsNullOrEmpty(actor) || proof.UserId != actor ||
+                proof.HostId != hostId || proof.Expires <= DateTimeOffset.UtcNow)
+                return BadRequest(new { error = "Fingerprint confirmation expired or is invalid. Re-check the host." });
+
+            await MigrationQueueControlGate.Sync.WaitAsync(ct);
+            try
+            {
+                var host = await _context.ProxmoxHosts.Include(h => h.Cluster)
+                    .SingleOrDefaultAsync(h => h.Id == hostId, ct);
+                if (host == null) return NotFound();
+                var cluster = host.Cluster;
+                if (host.ClusterId != proof.ClusterId || host.HostAddress != proof.Address ||
+                    host.Hostname != proof.Node || host.SshHostFingerprint != proof.OldPin ||
+                    cluster.UseSshKey != proof.KeyMode || cluster.SshKeyFingerprint != proof.KeyFingerprint ||
+                    SshCredentialRevision(cluster) != proof.CredentialRevision)
+                    return Conflict(new { error = "The host or authentication configuration changed. Re-check the fingerprint." });
+                OperatorAuditTrail.SetTarget(HttpContext,
+                    $"Proxmox SSH host {host.Hostname} ({host.HostAddress}): {proof.OldPin ?? "(not pinned)"} -> {proof.NewPin}");
+                try
+                {
+                    string verified = await ProxmoxSshEnrollment.VerifyNodeAsync(host,
+                        ProxmoxSshAccess.ForConfirmedFingerprint(host, cluster, _encryptionService, proof.NewPin),
+                        ct, requireRoot: cluster.UseSshKey);
+                    if (!string.Equals(verified, proof.NewPin, StringComparison.Ordinal))
+                        return BadRequest(new { error = "SSH fingerprint changed again. No pin was saved." });
+                    host.SshHostFingerprint = verified;
+                    await _context.SaveChangesAsync(ct);
+                    OperatorAuditTrail.SetOutcome(HttpContext, "SSH host fingerprint verified and saved");
+                    _logger.LogInformation("Proxmox SSH host {Host} re-pinned from {OldFingerprint} to {NewFingerprint} by {User}",
+                        host.Hostname, proof.OldPin ?? "(not pinned)", verified, User.Identity?.Name ?? actor);
+                    return Json(new { success = true, fingerprint = verified });
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception)
+                {
+                    _context.ChangeTracker.Clear();
+                    OperatorAuditTrail.SetOutcome(HttpContext, "SSH fingerprint verification failed; pin not saved");
+                    return BadRequest(new { error = "SSH login or node identity verification failed. No new pin was saved." });
+                }
+            }
+            finally { MigrationQueueControlGate.Sync.Release(); }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        [Authorize(Policy = BareProxPermissions.InfrastructureManage)]
+        public async Task<IActionResult> RevokePreviousSshKeys(int clusterId, string revision, bool confirmed, CancellationToken ct)
+        {
+            IActionResult Back(string message)
+            {
+                TempData["Message"] = message;
+                return RedirectToAction(nameof(ProxmoxHub), new { selectedId = clusterId, tab = "edit" });
+            }
+            if (!confirmed) return Back("Explicit revocation confirmation is required.");
+            await MigrationQueueControlGate.Sync.WaitAsync(ct);
+            try
+            {
+                var cluster = await _context.ProxmoxClusters.Include(c => c.Hosts)
+                    .SingleOrDefaultAsync(c => c.Id == clusterId, ct);
+                if (cluster == null) return NotFound();
+                OperatorAuditTrail.SetTarget(HttpContext, $"Proxmox cluster {cluster.Name} ({cluster.Id}) previous SSH keys");
+                if (!string.Equals(revision, ProxmoxSshEnrollment.PreviousKeysRevision(cluster), StringComparison.Ordinal))
+                    return Back("The SSH key list changed. Review it again before revoking.");
+                if (string.IsNullOrWhiteSpace(cluster.SshPreviousPublicKeys))
+                    return Back("No previous SSH keys to revoke.");
+                if (BareProx.Services.Restore.RestoreService.HasActiveRestores ||
+                    BareProx.Services.Backup.BackupService.HasActiveBackups ||
+                    MigrationQueueControlGate.NativeRunning ||
+                    MigrationAutomationQueueStageController.IsRunning ||
+                    MigrationAutomationQueueStageController.IsNativeDispatchScheduled)
+                    return Back("Wait for active jobs to finish before revoking previous SSH keys.");
+                var routing = HttpContext.RequestServices.GetRequiredService<MigrationStoreRoutingState>();
+                if (routing.IsUnavailable ||
+                    await HttpContext.RequestServices.GetRequiredService<MigrationStoreDbContext>().Db
+                        .Set<MigrationRunLease>().AnyAsync(ct))
+                    return Back("Migration work is active or cannot be verified. No keys were revoked.");
+                try
+                {
+                    int removed = await ProxmoxSshEnrollment.RevokePreviousAsync(_context, cluster, _encryptionService, ct);
+                    OperatorAuditTrail.SetOutcome(HttpContext, $"Revoked {removed} authorized SSH key line(s)");
+                    _logger.LogInformation("Proxmox cluster {Cluster}: {Count} previous SSH key lines revoked by {User}",
+                        cluster.Name, removed, User.Identity?.Name);
+                    return Back($"Revoked {removed} previous SSH key line(s). Unmatched entries are retained.");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception)
+                {
+                    _context.ChangeTracker.Clear();
+                    OperatorAuditTrail.SetOutcome(HttpContext, "SSH revocation failed or could not be verified");
+                    return Back("SSH revocation failed or could not be verified. Review the shared authorized_keys file; unconfirmed entries remain recorded.");
+                }
+            }
+            finally { MigrationQueueControlGate.Sync.Release(); }
+        }
+
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> AddHost(int clusterId, string hostAddress, string hostname, CancellationToken ct)
         {
             hostAddress = (hostAddress ?? "").Trim();
@@ -1072,24 +1320,82 @@ namespace BareProx.Controllers
             await MigrationQueueControlGate.Sync.WaitAsync(ct);
             try
             {
+                var currentCluster = await _context.ProxmoxClusters.Include(c => c.Hosts)
+                    .SingleOrDefaultAsync(x => x.Id == clusterId, ct);
+                if (currentCluster == null) return NotFound();
+                var newHost = new ProxmoxHost
+                {
+                    HostAddress = hostAddress, Hostname = hostname, ClusterId = clusterId
+                };
+                ProxmoxSshAccess.Credential? firstHostImport = null;
+                if (!currentCluster.UseSshKey && currentCluster.Hosts.Count == 0 &&
+                    !string.IsNullOrWhiteSpace(currentCluster.SshPendingCredentialEnc))
+                {
+                    try
+                    {
+                        var pending = ProxmoxSshAccess.Read(currentCluster,
+                            currentCluster.SshPendingCredentialEnc, _encryptionService);
+                        if (!pending.Generated) firstHostImport = pending;
+                    }
+                    catch (Exception)
+                    {
+                        return Reject("The pending SSH key is invalid. Discard it and import a valid key.");
+                    }
+                }
+                if (!currentCluster.UseSshKey && firstHostImport == null &&
+                    !ProxmoxSshEnrollment.IsRootApiLogin(currentCluster.Username))
+                    return Reject(ProxmoxSshEnrollment.GenerationRequiresRootHint);
+
+                if (currentCluster.UseSshKey || firstHostImport != null)
+                {
+                    try
+                    {
+                        var key = firstHostImport ?? ProxmoxSshAccess.Read(currentCluster, currentCluster.SshCredentialEnc, _encryptionService);
+                        newHost.SshHostFingerprint = await ProxmoxSshEnrollment.VerifyNodeAsync(newHost,
+                            ProxmoxSshAccess.Key(hostAddress, key, null), ct, requireRoot: true);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception)
+                    {
+                        return Reject("The shared root SSH key could not verify the new host. Host not added.");
+                    }
+                }
+                else
+                {
+                    try
+                    {
+                        newHost.SshHostFingerprint = await ProxmoxSshEnrollment.VerifyNodeAsync(newHost,
+                            ProxmoxSshAccess.Password(hostAddress, ProxmoxSshAccess.PasswordUsername(currentCluster),
+                                _encryptionService.Decrypt(currentCluster.PasswordHash), null), ct, requireRoot: true);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception)
+                    {
+                        return Reject("Password SSH login could not verify the new host. Host not added.");
+                    }
+                }
                 await using var tx = await _context.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
-                if (!await _context.ProxmoxClusters.AnyAsync(x => x.Id == clusterId, ct))
-                    return NotFound();
                 var hosts = await _context.ProxmoxHosts.AsNoTracking()
                     .Where(x => x.ClusterId == clusterId).ToListAsync(ct);
                 if (hosts.Any(x => string.Equals(x.HostAddress, hostAddress, StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(x.Hostname, hostname, StringComparison.OrdinalIgnoreCase)))
                     return Reject("A host with this address or node name already exists.");
 
-                _context.ProxmoxHosts.Add(new ProxmoxHost
-                {
-                    HostAddress = hostAddress,
-                    Hostname = hostname,
-                    ClusterId = clusterId
-                });
+                _context.ProxmoxHosts.Add(newHost);
+                if (firstHostImport != null)
+                    ProxmoxSshEnrollment.ActivateVerifiedKey(currentCluster, firstHostImport, _encryptionService);
                 await _context.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
-                return Reject($"Host \"{hostname}\" added.");
+                string message = $"Host \"{hostname}\" added.";
+                if (firstHostImport != null)
+                    message += " Imported root SSH key verified and activated.";
+                if (currentCluster.GenerateSshKeyOnFirstHost && !currentCluster.UseSshKey)
+                {
+                    string mode = string.IsNullOrEmpty(currentCluster.SshPendingCredentialEnc) ? "generate" : "retry";
+                    message += " " + await ProxmoxSshEnrollment.ConfigureAsync(_context, currentCluster,
+                        _encryptionService, mode, null, null, ct, currentCluster.SshFirstHostSourceAddress);
+                }
+                return Reject(message);
             }
             finally { MigrationQueueControlGate.Sync.Release(); }
         }
@@ -1294,8 +1600,22 @@ namespace BareProx.Controllers
                 return BadRequest("Invalid payload.");
             }
 
-            // Normalize username (default to root@pam)
-            var userTrim = (req.Username ?? "root@pam").Trim();
+            // Normalize username before choosing the SSH default.
+            var userTrim = string.IsNullOrWhiteSpace(req.Username) ? "root@pam" : req.Username.Trim();
+            bool rootLogin = ProxmoxSshEnrollment.IsRootApiLogin(userTrim);
+            string sshMode = req.SshMode ?? (rootLogin ? "generate" : "import");
+            if (!rootLogin && (sshMode is "generate" or "password"))
+                return BadRequest(ProxmoxSshEnrollment.GenerationRequiresRootHint);
+            if (sshMode is not ("generate" or "import" or "password") ||
+                (sshMode == "import" && string.IsNullOrWhiteSpace(req.SshPrivateKey)))
+                return BadRequest("Select an SSH authentication method and provide a private key when importing.");
+
+            string? sourceAddress = null;
+            if (sshMode == "generate")
+            {
+                try { sourceAddress = ProxmoxSshAccess.NormalizeSourceAddress(req.SshSourceAddress); }
+                catch (InvalidOperationException ex) { return BadRequest(ex.Message); }
+            }
 
             // Enforce single-cluster mode
             var existingCount = await _context.ProxmoxClusters.CountAsync(ct);
@@ -1335,21 +1655,7 @@ namespace BareProx.Controllers
                 ApiTokenRenewBeforeMinutes = 10080
             };
 
-            await using var tx = await _context.Database.BeginTransactionAsync(ct);
-            _context.ProxmoxClusters.Add(cluster);
-            await _context.SaveChangesAsync(ct);
-
-            // Write initial status to Query DB
-            await UpsertClusterStatusAsync(
-                cluster.Id,
-                cluster.Name,
-                lastStatus: "configured",
-                lastStatusMessage: null,
-                utcNow: DateTime.UtcNow,
-                ct);
-
-
-            // Build host list
+            // Build the selected host list before persisting the cluster.
             var hosts = req.Nodes
                 .Where(n => !string.IsNullOrWhiteSpace(n.Ip))
                 .Select(n => new ProxmoxHost
@@ -1363,15 +1669,39 @@ namespace BareProx.Controllers
                 .ToList();
 
             if (hosts.Count == 0)
-            {
-                await tx.RollbackAsync(ct);
                 return BadRequest("No usable nodes after validation.");
+
+            ProxmoxSshAccess.Credential? importedKey = null;
+            if (sshMode == "import")
+            {
+                try
+                {
+                    importedKey = ProxmoxSshAccess.Prepare(req.SshPrivateKey, req.SshPassphrase);
+                    foreach (var host in hosts)
+                        host.SshHostFingerprint = await ProxmoxSshEnrollment.VerifyNodeAsync(host,
+                            ProxmoxSshAccess.Key(host.HostAddress, importedKey, null), ct, requireRoot: true);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception)
+                {
+                    return BadRequest("The imported root SSH key could not verify every selected host. No cluster was saved.");
+                }
             }
 
-            _context.ProxmoxHosts.AddRange(hosts);
-            await _context.SaveChangesAsync(ct);
+            await using (var tx = await _context.Database.BeginTransactionAsync(ct))
+            {
+                _context.ProxmoxClusters.Add(cluster);
+                await _context.SaveChangesAsync(ct);
+                foreach (var host in hosts) host.ClusterId = cluster.Id;
+                if (importedKey != null)
+                    ProxmoxSshEnrollment.ActivateVerifiedKey(cluster, importedKey, _encryptionService);
+                _context.ProxmoxHosts.AddRange(hosts);
+                await _context.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
 
-            await tx.CommitAsync(ct);
+            // Write initial status to Query DB after committing verified configuration.
+            await UpsertClusterStatusAsync(cluster.Id, cluster.Name, "configured", null, DateTime.UtcNow, ct);
 
             // Auto-authenticate discovered cluster (will create/rotate token when UseApiToken = true)
             var success = await _proxmoxAuthenticator.AuthenticateAndStoreTokenCidAsync(cluster.Id, ct);
@@ -1382,10 +1712,28 @@ namespace BareProx.Controllers
                 await _collector.RunProxmoxClusterStatusCheckAsync(ct);
             }
 
+            string sshMessage = importedKey != null
+                ? "Imported root SSH key verified on every configured host and selected."
+                : "Password SSH authentication selected.";
+            if (importedKey == null)
+            {
+                await MigrationQueueControlGate.Sync.WaitAsync(ct);
+                try
+                {
+                    // Reload after token authentication; do not overwrite its fields.
+                    _context.ChangeTracker.Clear();
+                    var saved = await _context.ProxmoxClusters.Include(c => c.Hosts)
+                        .SingleAsync(c => c.Id == cluster.Id, ct);
+                    sshMessage = await ProxmoxSshEnrollment.ConfigureAsync(_context, saved,
+                        _encryptionService, sshMode, req.SshPrivateKey, req.SshPassphrase, ct, sourceAddress);
+                }
+                finally { MigrationQueueControlGate.Sync.Release(); }
+            }
             TempData["Message"] =
-                success
+                (success
                     ? $"Cluster \"{cluster.Name}\" discovered, added with {hosts.Count} host(s), and authenticated."
-                    : $"Cluster \"{cluster.Name}\" discovered and added with {hosts.Count} host(s), but authentication failed. Please verify credentials.";
+                    : $"Cluster \"{cluster.Name}\" discovered and added with {hosts.Count} host(s), but authentication failed. Please verify credentials.")
+                + " " + sshMessage;
 
             return Ok(new { clusterId = cluster.Id, authenticated = success });
         }

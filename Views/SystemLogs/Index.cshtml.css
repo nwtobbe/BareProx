@@ -47,3 +47,25 @@
     min-width: 8rem;
     overflow-wrap: anywhere;
 }
+
+.system-log-filters {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    align-items: end;
+    gap: .75rem;
+}
+.system-log-filters > div { min-width: 0; }
+.system-log-filters .form-select,
+.system-log-filters .form-control { width: 100%; }
+.system-log-download {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .5rem;
+    min-width: 0;
+}
+.system-log-download > div { min-width: 0; }
+.system-log-download select { max-width: 100%; }
+.system-log-scroll ::deep td {
+    color: var(--app-ink);
+}

@@ -57,8 +57,30 @@
         <tbody>
         @foreach (var user in Model.Users)
         {
-            <tr>
-                <td>@user.UserName</td>
+            var isSelf = string.Equals(user.Id, ViewData["CurrentUserId"] as string, StringComparison.Ordinal);
+            <tr class="@(canManageUsers ? "user-edit-row" : "")"
+                data-userid="@user.Id" data-email="@user.Email"
+                data-self="@(isSelf ? "true" : "false")"
+                data-locked="@user.IsLocked.ToString().ToLowerInvariant()"
+                data-require-two-factor="@(user.TwoFactorRequired ? "true" : "false")"
+                data-two-factor-enabled="@(user.TwoFactorEnabled ? "true" : "false")"
+                data-roles="@string.Join("|", user.Roles)"
+                style="@(canManageUsers ? "cursor: pointer;" : null)">
+                <td>
+                    @if (canManageUsers)
+                    {
+                        <button type="button" class="btn btn-link p-0 text-reset text-start text-decoration-none"
+                                data-user-edit-trigger aria-label="Edit @user.UserName">@user.UserName</button>
+                    }
+                    else
+                    {
+                        @user.UserName
+                    }
+                    @if (isSelf)
+                    {
+                        <span class="small text-muted ms-1">(you)</span>
+                    }
+                </td>
                 <td>@(string.IsNullOrWhiteSpace(user.Email) ? "—" : user.Email)</td>
                 <td>@string.Join(", ", user.Roles)</td>
                 <td>@(user.IsLocked ? "Yes" : "No")</td>
@@ -71,13 +93,6 @@
                 </td>
                 <td>
                     <div class="d-flex flex-wrap gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-primary" disabled="@(!canManageUsers)"
-                                data-bs-toggle="modal" data-bs-target="#editModal"
-                                data-userid="@user.Id" data-email="@user.Email"
-                                data-locked="@user.IsLocked.ToString().ToLowerInvariant()"
-                                data-require-two-factor="@(user.TwoFactorRequired ? "true" : "false")"
-                                data-two-factor-enabled="@(user.TwoFactorEnabled ? "true" : "false")"
-                                data-roles="@string.Join("|", user.Roles)">Edit</button>
                         <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@(!canManageUsers)"
                                 data-bs-toggle="modal" data-bs-target="#passwordModal"
                                 data-userid="@user.Id">Password</button>
@@ -158,7 +173,7 @@
 
 <div class="modal fade" id="editModal" tabindex="-1" aria-labelledby="editUserHeading">
     <div class="modal-dialog modal-lg"><div class="modal-content">
-        <form asp-action="Edit" method="post" id="editUserForm" data-dirty-guard class="form-content-width">
+        <form asp-action="Edit" method="post" id="editUserForm" data-dirty-guard data-dirty-compare class="form-content-width">
             @Html.AntiForgeryToken()
             <input type="hidden" name="Id" />
             <div class="modal-header">
@@ -169,6 +184,8 @@
                 <label class="form-label" for="EditEmail">Email</label>
                 <input type="email" id="EditEmail" name="Email" class="form-control mb-3 field-lg" autocomplete="email" />
                 <div class="form-text mb-2">Optional.</div>
+                <p id="editSelfNotice" class="small text-muted" hidden>Your own roles, account lock and two-factor requirement cannot be changed here.</p>
+                <div id="editOwnRoles" hidden></div>
                 <fieldset class="users-role-picker mb-3" id="editRolePicker">
                     <legend class="float-none w-auto px-2 fs-6">Assigned roles <span class="text-danger">*</span></legend>
                     <p class="small text-muted">Select at least one role. Administrator and Viewer are exclusive. Operator roles can be combined.</p>
@@ -197,7 +214,7 @@
                     <button type="submit" form="disableUserTwoFactorForm" id="editDisableTwoFactor"
                             class="btn btn-outline-warning" hidden disabled>Disable 2FA</button>
                     <button type="submit" form="deleteUserForm" id="editDeleteUser"
-                            class="btn btn-outline-danger" disabled>Delete user</button>
+                            class="btn btn-outline-danger" hidden disabled>Delete user</button>
                 </div>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                 <button type="submit" class="btn btn-primary" data-requires-roles disabled>Save changes</button>
@@ -250,6 +267,11 @@
     function syncRolePicker(fieldset, changed) {
         if (!fieldset) return;
         const inputs = Array.from(fieldset.querySelectorAll('input[name="Roles"]'));
+        if (fieldset.dataset.self === 'true') {
+            inputs.forEach(input => input.disabled = true);
+            fieldset.form.querySelector('[data-requires-roles]').disabled = !canManageUsers;
+            return;
+        }
         const exclusive = new Set(['@BareProxRoles.Administrator', '@BareProxRoles.Viewer']);
         if (changed?.checked) {
             for (const input of inputs) {
@@ -368,7 +390,24 @@
     document.getElementById('createModal')?.addEventListener('show.bs.modal', () => {
         checkNewPassword();
     });
-    document.getElementById('editModal')?.addEventListener('show.bs.modal', function (event) {
+    const editModal = document.getElementById('editModal');
+    let editReturnFocus = null;
+    document.querySelector('.users-table')?.addEventListener('click', event => {
+        if (!canManageUsers || !editModal) return;
+        const row = event.target.closest('tr.user-edit-row');
+        if (!row) return;
+        // Password and any future row actions keep their independent behavior.
+        const action = event.target.closest('button, a, input, select, textarea');
+        if (action && !action.matches('[data-user-edit-trigger]')) return;
+        if (window.getSelection()?.toString()) return;
+        editReturnFocus = row.querySelector('[data-user-edit-trigger]');
+        bootstrap.Modal.getOrCreateInstance(editModal).show(row);
+    });
+    editModal?.addEventListener('hidden.bs.modal', () => {
+        editReturnFocus?.focus();
+        editReturnFocus = null;
+    });
+    editModal?.addEventListener('show.bs.modal', function (event) {
         const button = event.relatedTarget;
         const userId = button?.dataset.userid;
         if (!userId || !canManageUsers) {
@@ -379,8 +418,9 @@
         form.querySelector('[name="Id"]').value = userId;
         const disableForm = this.querySelector('#disableUserTwoFactorForm');
         const deleteForm = this.querySelector('#deleteUserForm');
+        const isSelf = button.dataset.self === 'true';
         disableForm.elements.namedItem('id').value = userId;
-        deleteForm.elements.namedItem('id').value = userId;
+        deleteForm.elements.namedItem('id').value = isSelf ? '' : userId;
         const twoFactorEnabled = button.dataset.twoFactorEnabled === 'true';
         const twoFactorRequired = button.dataset.requireTwoFactor === 'true';
         const disableButton = this.querySelector('#editDisableTwoFactor');
@@ -390,15 +430,39 @@
         disableForm.dataset.confirm = twoFactorRequired
             ? 'Reset two-factor authentication? This user must configure it at the next sign-in.'
             : 'Disable two-factor authentication for this user?';
-        this.querySelector('#editDeleteUser').disabled = false;
+        const deleteButton = this.querySelector('#editDeleteUser');
+        deleteButton.hidden = isSelf;
+        deleteButton.disabled = isSelf;
         form.querySelector('[name="Email"]').value = button.dataset.email || '';
-        form.querySelector('[name="Lock"]').checked = button.dataset.locked === 'true';
-        form.querySelector('[name="RequireTwoFactor"]').checked = twoFactorRequired;
-        const roles = new Set((button.dataset.roles || '').split('|'));
+        const lock = form.querySelector('[name="Lock"]');
+        lock.checked = button.dataset.locked === 'true';
+        lock.disabled = isSelf;
+        const requireTwoFactor = form.querySelector('input[type="checkbox"][name="RequireTwoFactor"]');
+        requireTwoFactor.checked = twoFactorRequired;
+        requireTwoFactor.disabled = isSelf;
+        form.querySelector('input[type="hidden"][name="RequireTwoFactor"]').disabled = isSelf;
+        form.querySelector('#editSelfNotice').hidden = !isSelf;
+        const roles = new Set((button.dataset.roles || '').split('|').filter(Boolean));
+        const picker = form.querySelector('#editRolePicker');
+        picker.dataset.self = String(isSelf);
+        const ownRoles = form.querySelector('#editOwnRoles');
+        ownRoles.replaceChildren();
+        if (isSelf) {
+            // Disabled role controls do not submit; send the unchanged roles.
+            // The server compares them against current membership independently.
+            for (const role of roles) {
+                const input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'Roles';
+                input.value = role;
+                ownRoles.appendChild(input);
+            }
+        }
         form.querySelectorAll('.role-select-edit').forEach(checkbox => {
             checkbox.checked = roles.has(checkbox.value);
         });
-        syncRolePicker(form.querySelector('.users-role-picker'));
+        syncRolePicker(picker);
+        window.BareProxDirtyGuard?.reset(form);
     });
     document.getElementById('editModal')?.addEventListener('hide.bs.modal', function (event) {
         const form = this.querySelector('#editUserForm');

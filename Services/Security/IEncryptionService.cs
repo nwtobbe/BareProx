@@ -26,5 +26,7 @@ namespace BareProx.Services
     {
         string Encrypt(string plainText);
         string Decrypt(string cipherText);
+        string ProtectSshCredential(string plaintext, string purpose);
+        string UnprotectSshCredential(string ciphertext, string purpose);
     }
 }

@@ -39,6 +39,52 @@ namespace BareProx.Services
             _logger = logger;
         }
 
+        // SSH secrets use authenticated encryption; existing password format is unchanged.
+        public string ProtectSshCredential(string plaintext, string purpose)
+        {
+            byte[] key = HMACSHA256.HashData(Encoding.UTF8.GetBytes(_key),
+                Encoding.UTF8.GetBytes("BareProx.ProxmoxSshCredential.v1"));
+            byte[] clear = Encoding.UTF8.GetBytes(plaintext);
+            byte[] envelope = new byte[28 + clear.Length];
+            RandomNumberGenerator.Fill(envelope.AsSpan(0, 12));
+            try
+            {
+                using var aes = new AesGcm(key, 16);
+                aes.Encrypt(envelope.AsSpan(0, 12), clear, envelope.AsSpan(28),
+                    envelope.AsSpan(12, 16), Encoding.UTF8.GetBytes(purpose));
+                return "ssh1:" + Convert.ToBase64String(envelope);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(clear);
+            }
+        }
+
+        public string UnprotectSshCredential(string ciphertext, string purpose)
+        {
+            if (string.IsNullOrEmpty(ciphertext) || !ciphertext.StartsWith("ssh1:", StringComparison.Ordinal))
+                throw new CryptographicException("Invalid SSH credential envelope.");
+            byte[] envelope = Convert.FromBase64String(ciphertext[5..]);
+            if (envelope.Length <= 28 || envelope.Length > 131072)
+                throw new CryptographicException("Invalid SSH credential envelope.");
+            byte[] key = HMACSHA256.HashData(Encoding.UTF8.GetBytes(_key),
+                Encoding.UTF8.GetBytes("BareProx.ProxmoxSshCredential.v1"));
+            byte[] clear = new byte[envelope.Length - 28];
+            try
+            {
+                using var aes = new AesGcm(key, 16);
+                aes.Decrypt(envelope.AsSpan(0, 12), envelope.AsSpan(28),
+                    envelope.AsSpan(12, 16), clear, Encoding.UTF8.GetBytes(purpose));
+                return Encoding.UTF8.GetString(clear);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(key);
+                CryptographicOperations.ZeroMemory(clear);
+            }
+        }
+
         public string Encrypt(string plainText)
         {
             using var aes = Aes.Create();

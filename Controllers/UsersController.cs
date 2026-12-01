@@ -87,6 +87,7 @@ public sealed class UsersController : Controller
                 row.Roles = (await _users.GetRolesAsync(identity)).ToList();
         }
 
+        ViewData["CurrentUserId"] = _users.GetUserId(User);
         return View(new UsersAdministrationVm
         {
             Users = users,
@@ -234,6 +235,22 @@ public sealed class UsersController : Controller
             if (user is null) return NotFound();
             OperatorAuditTrail.SetTarget(HttpContext, $"User {user.UserName} ({user.Id})");
             var old = (await _users.GetRolesAsync(user)).ToList();
+            var isSelf = IsCurrentUser(user.Id);
+            var requirementClaims = (await _users.GetClaimsAsync(user))
+                .Where(TwoFactorEnrollment.IsRequiredClaim).ToArray();
+            var wasRequired = requirementClaims.Length > 0;
+            var requireTwoFactor = input.RequireTwoFactor ?? wasRequired;
+            var requirementChanged = requireTwoFactor != wasRequired;
+
+            // User administration must not change the actor's own access or
+            // enrollment policy. Personal 2FA setup remains in account settings.
+            if (isSelf && (input.Lock || requirementChanged ||
+                !new HashSet<string>(old, StringComparer.OrdinalIgnoreCase).SetEquals(desired)))
+            {
+                TempData["Error"] = "You cannot lock your own account, change your own roles or change your own two-factor requirement.";
+                return RedirectToAction(nameof(Index));
+            }
+
             var wasAdministrator = old.Any(BareProxRoles.IsAdministrator);
             var losingAdmin = wasAdministrator && !desired.Any(BareProxRoles.IsAdministrator);
             if ((losingAdmin || input.Lock) &&
@@ -243,12 +260,6 @@ public sealed class UsersController : Controller
                 TempData["Error"] = "Cannot demote or lock the last available Administrator.";
                 return RedirectToAction(nameof(Index));
             }
-            if (IsCurrentUser(user.Id) && (losingAdmin || input.Lock))
-            {
-                TempData["Error"] = "You cannot lock or remove your own Administrator role.";
-                return RedirectToAction(nameof(Index));
-            }
-
             await using var tx = await _db.Database.BeginTransactionAsync(ct);
             user.Email = string.IsNullOrWhiteSpace(input.Email) ? null : input.Email.Trim();
             var updated = await _users.UpdateAsync(user);
@@ -285,19 +296,18 @@ public sealed class UsersController : Controller
                 return RedirectToAction(nameof(Index));
             }
 
-            var lockout = await _users.SetLockoutEndDateAsync(user,
-                input.Lock ? DateTimeOffset.MaxValue : null);
-            if (!lockout.Succeeded)
+            if (!isSelf)
             {
-                TempData["Error"] = string.Join("; ", lockout.Errors.Select(x => x.Description));
-                return RedirectToAction(nameof(Index));
+                var lockout = await _users.SetLockoutEndDateAsync(user,
+                    input.Lock ? DateTimeOffset.MaxValue : null);
+                if (!lockout.Succeeded)
+                {
+                    TempData["Error"] = string.Join("; ", lockout.Errors.Select(x => x.Description));
+                    return RedirectToAction(nameof(Index));
+                }
             }
 
-            var requirementClaims = (await _users.GetClaimsAsync(user))
-                .Where(TwoFactorEnrollment.IsRequiredClaim).ToArray();
-            var wasRequired = requirementClaims.Length > 0;
-            var requireTwoFactor = input.RequireTwoFactor ?? wasRequired;
-            var requirementChanged = requireTwoFactor != wasRequired;
+
             if (requirementChanged)
             {
                 var requirement = requireTwoFactor
@@ -316,14 +326,9 @@ public sealed class UsersController : Controller
             // during a failed or rolled-back user update.
             if (toAdd.Length > 0 || toRemove.Length > 0)
                 InvalidateUserLayoutMenu(user.Id);
-            if (requirementChanged && IsCurrentUser(user.Id))
-            {
-                await _signIn.ForgetTwoFactorClientAsync();
-                await _signIn.RefreshSignInAsync(user);
-            }
-
             _logger.LogWarning("RBAC user updated actor={ActorId} target={TargetUserId} roles={Roles} locked={Locked} twoFactorRequired={TwoFactorRequired}",
-                _users.GetUserId(User), user.Id, string.Join(",", desired), input.Lock, requireTwoFactor);
+                _users.GetUserId(User), user.Id, string.Join(",", desired),
+                user.LockoutEnd.HasValue && user.LockoutEnd > DateTimeOffset.UtcNow, requireTwoFactor);
             OperatorAuditTrail.SetOutcome(HttpContext, "Completed");
             TempData["Msg"] = "User updated.";
             return RedirectToAction(nameof(Index));

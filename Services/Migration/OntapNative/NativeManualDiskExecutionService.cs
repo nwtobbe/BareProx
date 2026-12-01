@@ -145,10 +145,8 @@ public sealed class NativeManualDiskExecutionService(MigrationStoreDbContext sto
         if (host.ClusterId != selection.ClusterId || string.IsNullOrWhiteSpace(host.Hostname) || System.Net.IPAddress.TryParse(host.Hostname, out _) ||
             host.Hostname.Length > 253 || host.Hostname.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '.')))
             throw new InvalidDataException("Manual native conversion requires the configured Proxmox DNS node identity.");
-        string user = (cluster.Username ?? "").Split('@')[0];
-        string password = encryption.Decrypt(cluster.PasswordHash);
-        using var ssh = new SshClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
-        using var sftp = new SftpClient(host.HostAddress, user, password) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+        using var sftp = new BareProx.Services.ProxmoxSftpClient(host, cluster, encryption) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
         using var ontap = await controllers.OpenAsync(volume.NetappControllerId, ct);
         await NativeOntapControllerSessionFactory.RequireCloneCompatibleVolumeAsync(ontap, volumeUuid, ct);
         await NativeSshConnect.ConnectAsync(ssh, ct); await NativeSshConnect.ConnectAsync(sftp, ct);

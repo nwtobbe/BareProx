@@ -51,6 +51,54 @@
         font-size: var(--fs-xs);
     }
 
+    /* Compact host inventory and SSH confirmation use the application theme. */
+    #pane-edit .hosts-table {
+        margin-bottom: 0;
+    }
+    #pane-edit .hosts-table td {
+        padding-top: .65rem;
+        padding-bottom: .65rem;
+        overflow-wrap: anywhere;
+    }
+    #pane-edit .hosts-table .host-name-action {
+        color: var(--app-ink);
+        text-decoration: none;
+        font-weight: 500;
+        text-align: left;
+        padding: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    #pane-edit .hosts-table .host-name-action:hover,
+    #pane-edit .hosts-table .host-name-action:focus-visible {
+        color: var(--app-accent);
+        text-decoration: underline;
+    }
+    #sshHostKeyModal .modal-content {
+        background: var(--app-panel);
+        color: var(--app-ink);
+        border-color: var(--app-line);
+    }
+    #sshHostKeyModal .modal-header,
+    #sshHostKeyModal .modal-footer {
+        border-color: var(--app-line);
+    }
+    #sshHostKeyModal .ssh-fingerprint {
+        display: block;
+        background: var(--app-control);
+        border: 1px solid var(--app-line);
+        border-radius: .4rem;
+        padding: .65rem .75rem;
+        color: var(--app-ink);
+        overflow-wrap: anywhere;
+        white-space: normal;
+        user-select: all;
+        font-size: var(--fs-xs);
+    }
+    #sshHostKeyModal .ssh-modal-muted {
+        color: var(--app-muted);
+    }
+
     /* Wizard/log styling */
     #clusterDiscoveryLog {
         font-family: monospace;
@@ -242,6 +290,28 @@
                             <label for="Password" class="form-label">API Password</label>
                             <input type="password" name="Password" id="Password" class="form-control field-md" autocomplete="new-password" required />
                         </div>
+                        <div class="col-12">
+                            <label for="manualSshMode" class="form-label">SSH authentication</label>
+                            <select name="sshMode" id="manualSshMode" class="form-select field-md">
+                                <option value="generate" disabled>Generate shared root SSH key after adding first host</option>
+                                <option value="import" selected>Import existing private key</option>
+                                <option value="password" disabled>Use password</option>
+                            </select>
+                            <div id="manualSshRootHint" class="form-text">@BareProx.Services.ProxmoxSshEnrollment.GenerationRequiresRootHint</div>
+                            <div class="form-text">An imported key is stored securely and verified before the first host is added.</div>
+                        </div>
+                        <div id="manualSshImport" class="col-12">
+                            <label for="manualSshPrivateKey" class="form-label">Private key</label>
+                            <textarea id="manualSshPrivateKey" name="sshPrivateKey" class="form-control mb-2" rows="4" maxlength="32768" spellcheck="false" autocomplete="off" required></textarea>
+                            <label for="manualSshPassphrase" class="form-label">Passphrase (optional)</label>
+                            <input id="manualSshPassphrase" name="sshPassphrase" type="password" class="form-control field-md" maxlength="1024" autocomplete="new-password" />
+                        </div>
+                        <div id="manualSshSource" class="col-12" hidden>
+                            <label for="manualSshSourceAddress" class="form-label">Restrict key to source address (optional)</label>
+                            <input id="manualSshSourceAddress" name="sshSourceAddress" class="form-control field-md" maxlength="80"
+                                   placeholder="192.0.2.10 or 192.0.2.0/24" disabled />
+                            <div class="form-text">Leave blank by default. Use the source IP or CIDR visible to Proxmox.</div>
+                        </div>
                         @* Defaults for tokens are applied server-side on create *@
                         <div class="col-12">
                             <button type="submit" class="btn btn-primary" disabled="@(!canManageInfrastructure)">Add cluster (manual)</button>
@@ -263,6 +333,14 @@
             var attemptedTokenId = TempData["AttemptedApiTokenClusterId"] is int attemptedClusterId && attemptedClusterId == m.Id
                 ? TempData["AttemptedApiTokenId"] as string : null;
             var showTokenOptions = m.UseApiToken || attemptedTokenId != null;
+            var rootSshLogin = BareProx.Services.ProxmoxSshEnrollment.IsRootApiLogin(m.Username);
+            var canGenerateSshKey = BareProx.Services.ProxmoxSshEnrollment.CanGenerateKey(m);
+            var hasPendingSshKey = !string.IsNullOrWhiteSpace(m.SshPendingCredentialEnc);
+            var hasSavedSshKey = !string.IsNullOrWhiteSpace(m.SshCredentialEnc);
+            var hasSshHosts = m.Hosts?.Any() == true;
+            var defaultSshMode = m.UseSshKey && hasSavedSshKey && hasSshHosts ? "key"
+                : hasPendingSshKey ? (hasSshHosts ? "retry" : "discard")
+                : rootSshLogin && hasSshHosts ? "password" : "import";
             <div class="row g-4">
                 <div class="col-lg-6">
                     <div class="card mb-3">
@@ -298,13 +376,106 @@
                                 <input type="hidden" name="id" value="@m.Id" />
                                 <button type="submit" class="btn btn-outline-primary btn-sm" disabled="@(!canManageInfrastructure)">Authenticate</button>
                             </form>
+                            <div class="border-top pt-3 mt-3">
+                                <h6 class="mb-3">SSH authentication</h6>
+                                <p class="mb-2">Current method: <strong>@(m.UseSshKey ? "Shared root SSH key" : "Password")</strong></p>
+                                <p class="form-text">One dedicated BareProx key per cluster. API authentication is separate.</p>
+                                @if (!rootSshLogin && !m.UseSshKey)
+                                {
+                                    <div class="alert alert-warning small" role="alert">
+                                        @(hasPendingSshKey && !hasSshHosts
+                                            ? "SSH is not yet active. Add the first host to verify the staged root key."
+                                            : "SSH will fail until a pre-authorized root key is imported and verified.")
+                                        @BareProx.Services.ProxmoxSshEnrollment.GenerationRequiresRootHint
+                                    </div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(m.SshKeyFingerprint))
+                                {
+                                    <label class="form-label">Key fingerprint</label>
+                                    <div class="small text-break mb-2"><code>@m.SshKeyFingerprint</code></div>
+                                    @if (canManageInfrastructure && !string.IsNullOrWhiteSpace(m.SshPublicKey))
+                                    {
+                                        <details class="mb-3">
+                                            <summary>Show public key</summary>
+                                            <textarea id="clusterSshPublicKey" class="form-control mt-2" rows="3" readonly
+                                                      aria-label="Public SSH key" spellcheck="false">@m.SshPublicKey</textarea>
+                                        </details>
+                                    }
+                                }
+                                @if (canManageInfrastructure && !string.IsNullOrWhiteSpace(m.SshPreviousPublicKeys))
+                                {
+                                    <details class="mb-3">
+                                        <summary>Previous public keys</summary>
+                                        <p class="form-text">Review retired keys after all jobs finish. Only matching retired key identities are removed from the shared authorized_keys file. The active and pending keys are protected.</p>
+                                        <textarea class="form-control" rows="4" readonly aria-label="Previous public keys">@m.SshPreviousPublicKeys</textarea>
+                                        @if (canManageInfrastructure && m.UseSshKey)
+                                        {
+                                            <form asp-action="RevokePreviousSshKeys" asp-controller="Settings" method="post" class="mt-2"
+                                                  onsubmit="return confirm('Revoke the listed previous SSH keys? Ensure no other service uses these keys and do not edit authorized_keys concurrently.');">
+                                                @Html.AntiForgeryToken()
+                                                <input type="hidden" name="clusterId" value="@m.Id" />
+                                                <input type="hidden" name="revision" value="@BareProx.Services.ProxmoxSshEnrollment.PreviousKeysRevision(m)" />
+                                                <div class="form-check mb-2">
+                                                    <input class="form-check-input" type="checkbox" id="confirmPreviousSshKeys" name="confirmed" value="true" required />
+                                                    <label class="form-check-label" for="confirmPreviousSshKeys">I confirm revocation of the matching previous keys.</label>
+                                                </div>
+                                                <button type="submit" class="btn btn-outline-danger btn-sm">Revoke previous keys</button>
+                                            </form>
+                                        }
+                                    </details>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(m.SshPendingCredentialEnc))
+                                {
+                                    <div class="alert alert-warning small">A key enrollment is pending. Retry or discard it before generating or importing another key. Discarding does not revoke a key that may already have been authorized on Proxmox.</div>
+                                }
+                                @if (canManageInfrastructure)
+                                {
+                                    <form asp-action="ConfigureClusterSsh" asp-controller="Settings" method="post" autocomplete="off">
+                                        @Html.AntiForgeryToken()
+                                        <input type="hidden" name="clusterId" value="@m.Id" />
+                                        <div class="mb-3">
+                                            <label for="clusterSshMode" class="form-label">Authentication method</label>
+                                            <select id="clusterSshMode" name="mode" class="form-select field-md">
+                                                <option value="password" disabled="@(!rootSshLogin || !hasSshHosts)" selected="@(defaultSshMode == "password")">Use password</option>
+                                                @if (hasSavedSshKey)
+                                                {
+                                                    <option value="key" disabled="@(!hasSshHosts)" selected="@(defaultSshMode == "key")">Use saved key / Verify</option>
+                                                }
+                                                @if (hasPendingSshKey)
+                                                {
+                                                    <option value="retry" disabled="@(!hasSshHosts)" selected="@(defaultSshMode == "retry")">Retry pending key</option>
+                                                    <option value="discard" selected="@(defaultSshMode == "discard")">Discard pending key</option>
+                                                }
+                                                else
+                                                {
+                                                    <option value="generate" disabled="@(!canGenerateSshKey || !hasSshHosts)">Generate / Rotate key</option>
+                                                    <option value="import" selected="@(defaultSshMode == "import")">Import existing private key</option>
+                                                }
+                                            </select>
+                                        </div>
+                                        <div id="clusterSshImport" class="mb-3" hidden>
+                                            <label for="clusterSshPrivateKey" class="form-label">Private key</label>
+                                            <textarea id="clusterSshPrivateKey" name="privateKey" class="form-control" rows="4" maxlength="32768" spellcheck="false" autocomplete="off" disabled></textarea>
+                                            <label for="clusterSshPassphrase" class="form-label mt-2">Passphrase (optional)</label>
+                                            <input type="password" id="clusterSshPassphrase" name="passphrase" class="form-control field-md" maxlength="1024" autocomplete="new-password" disabled />
+                                        </div>
+                                        <div id="clusterSshSource" class="mb-3" hidden>
+                                            <label for="clusterSshSourceAddress" class="form-label">Restrict key to source address (optional)</label>
+                                            <input id="clusterSshSourceAddress" name="sourceAddress" class="form-control field-md" maxlength="80" placeholder="192.0.2.10 or 192.0.2.0/24" disabled />
+                                            <div class="form-text">Leave blank for unrestricted source addresses. Use the IP or CIDR seen by Proxmox, including any NAT. Applies to a newly generated key.</div>
+                                        </div>
+                                        <p class="form-text">Generation uses the active SSH key or the saved root@pam password. Imported keys must already be authorized. First connection trusts the observed SSH server fingerprint; later connections require it.</p>
+                                        <button type="submit" class="btn btn-primary">@(hasSshHosts ? "Verify & save" : "Save")</button>
+                                    </form>
+                                }
+                            </div>
                         </div>
                     </div>
 
                     @* --- NEW: Authentication Options --- *@
                     <div class="card">
                         <div class="card-header d-flex justify-content-between align-items-center">
-                            <span>Authentication</span>
+                            <span>API authentication</span>
                             @if (m.UseApiToken && m.ApiTokenExpiresUtc is DateTime dtExp)
                             {
                                 <small class="text-muted">Expires: @dtExp.ToUniversalTime().ToString("u")</small>
@@ -373,24 +544,23 @@
                                                    value="@(m.ApiTokenRenewBeforeMinutes <= 0 ? 1440 : m.ApiTokenRenewBeforeMinutes)"
                                                    @(showTokenOptions ? "" : "disabled") />
                                         </div>
-                                        <div class="col-md-2 mb-3 d-flex align-items-end">
-                                            <button class="btn btn-outline-secondary w-100"
-                                                    name="action" value="RotateTokenNow"
-                                                    disabled="@(!canManageInfrastructure || !m.UseApiToken)">
-                                                Rotate now
-                                            </button>
-                                        </div>
                                     </div>
                                 </div>
 
-                                <div class="mt-3">
+                                <div class="mt-3 d-flex flex-wrap gap-2">
                                     <button class="btn btn-primary" type="submit" disabled="@(!canManageInfrastructure)">Save</button>
+                                    <button class="btn btn-outline-secondary" type="submit" id="rotateApiToken"
+                                            name="action" value="RotateTokenNow"
+                                            disabled="@(!canManageInfrastructure || !m.UseApiToken)">
+                                        Rotate now
+                                    </button>
                                 </div>
                             </form>
                         </div>
                     </div>
 
                     @* --- end Authentication Options --- *@
+
                 </div>
 
                 <div class="col-lg-6">
@@ -404,17 +574,33 @@
                                 <table class="table hosts-table align-middle">
                                     <thead>
                                         <tr>
+                                            <th scope="col">Hostname</th>
                                             <th scope="col">Management IP / FQDN</th>
-                                            <th scope="col">Proxmox Hostname</th>
                                             <th scope="col" class="text-end">Actions</th>
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        @foreach (var h in m.Hosts ?? Enumerable.Empty<ProxmoxHost>())
+                                        @foreach (var h in (m.Hosts ?? Enumerable.Empty<ProxmoxHost>()).OrderBy(h => h.Hostname, StringComparer.OrdinalIgnoreCase))
                                         {
                                             <tr>
+                                                <td>
+                                                    @if (canManageInfrastructure)
+                                                    {
+                                                        <form asp-action="RecheckSshHostKey" asp-controller="Settings" method="post"
+                                                              class="d-inline js-ssh-recheck" data-confirm-url="@Url.Action("ConfirmSshHostKey", "Settings")"
+                                                              data-host-name="@h.Hostname" data-host-address="@h.HostAddress">
+                                                            @Html.AntiForgeryToken()
+                                                            <input type="hidden" name="hostId" value="@h.Id" />
+                                                            <button type="submit" class="btn btn-link host-name-action"
+                                                                    title="Verify SSH host key" aria-label="Verify SSH host key for @h.Hostname">@h.Hostname</button>
+                                                        </form>
+                                                    }
+                                                    else
+                                                    {
+                                                        @h.Hostname
+                                                    }
+                                                </td>
                                                 <td>@h.HostAddress</td>
-                                                <td>@h.Hostname</td>
                                                 <td class="text-end">
                                                     <form asp-action="DeleteHost" asp-controller="Settings" method="post" class="d-inline"
                                                           onsubmit="return confirm('Remove host @h.Hostname?');">
@@ -435,6 +621,10 @@
                                     </tbody>
                                 </table>
                             </div>
+                            @if (canManageInfrastructure && m.Hosts?.Any() == true)
+                            {
+                                <p class="form-text mt-2 mb-0">Select a hostname to verify or update its SSH host key.</p>
+                            }
                             <hr />
                             <form asp-action="AddHost" asp-controller="Settings" method="post" class="row g-3 form-content-width">
                                 @Html.AntiForgeryToken()
@@ -571,6 +761,38 @@
 </div>
 
 @* ========== Cluster Discovery Wizard Modal ========== *@
+@if (hasSelection && canManageInfrastructure)
+{
+    <div class="modal fade" id="sshHostKeyModal" tabindex="-1" aria-labelledby="sshHostKeyTitle" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h5 class="modal-title" id="sshHostKeyTitle">SSH host key</h5>
+                        <div id="sshHostKeyNode" class="small ssh-modal-muted text-break"></div>
+                    </div>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div id="sshHostKeyStatus" role="status" class="ssh-modal-muted">Reading SSH host key…</div>
+                    <div id="sshHostKeyDetails" hidden>
+                        <label class="form-label" for="sshHostKeyStored">Stored fingerprint</label>
+                        <code id="sshHostKeyStored" class="ssh-fingerprint mb-3"></code>
+                        <label class="form-label" for="sshHostKeyOffered">Offered fingerprint</label>
+                        <code id="sshHostKeyOffered" class="ssh-fingerprint mb-3"></code>
+                        <p id="sshHostKeyAdvice" class="small mb-0"></p>
+                    </div>
+                    <div id="sshHostKeyError" class="alert alert-danger mt-3 mb-0" role="alert" hidden></div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="button" id="sshHostKeyConfirm" class="btn btn-primary" disabled>Confirm &amp; verify</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
 <div id="clusterDiscoveryAntiforgery" hidden>@Html.AntiForgeryToken()</div>
 <div class="modal fade" id="clusterWizardModal" tabindex="-1" aria-labelledby="clusterWizardLabel" aria-hidden="true">
     <div class="modal-dialog modal-xl modal-dialog-scrollable">
@@ -592,7 +814,7 @@
                             <input type="text" class="form-control field-md" id="wizSeedHost" placeholder="10.x.x.x or proxnode1.local" required />
                         </div>
                         <div class="col-md-4">
-                            <label class="form-label">SSH / API Username</label>
+                            <label class="form-label">API Username</label>
                             <input type="text" class="form-control field-md" id="wizUsername" value="root@pam" required />
                         </div>
                         <div class="col-md-4">
@@ -639,6 +861,29 @@
                     <p class="small text-muted">
                         Tweak IP/hostname mappings if needed. Only checked nodes will be added as BareProx hosts.
                     </p>
+                    <div class="border rounded p-3 mb-3">
+                        <h6>SSH authentication</h6>
+                        <label for="wizSshMode" class="form-label">Method</label>
+                        <select id="wizSshMode" class="form-select field-md mb-2">
+                            <option value="generate" selected>Generate shared root SSH key (recommended)</option>
+                            <option value="import">Import existing private key</option>
+                            <option value="password">Use password</option>
+                        </select>
+                        <div id="wizSshRootHint" class="form-text mb-2" hidden>@BareProx.Services.ProxmoxSshEnrollment.GenerationRequiresRootHint</div>
+                        <div class="form-text mb-2">Generated keys are dedicated to this cluster. BareProx registers the public key once and verifies all selected hosts. API credentials are still required.</div>
+                        <div id="wizSshImport" hidden>
+                            <label for="wizSshPrivateKey" class="form-label">Private key</label>
+                            <textarea id="wizSshPrivateKey" class="form-control mb-2" rows="4" maxlength="32768" spellcheck="false" autocomplete="off" disabled></textarea>
+                            <label for="wizSshPassphrase" class="form-label">Passphrase (optional)</label>
+                            <input id="wizSshPassphrase" type="password" class="form-control field-md mb-2" maxlength="1024" autocomplete="new-password" disabled />
+                        </div>
+                        <div id="wizSshSource" class="mb-2">
+                            <label for="wizSshSourceAddress" class="form-label">Restrict key to source address (optional)</label>
+                            <input id="wizSshSourceAddress" class="form-control field-md" maxlength="80" placeholder="192.0.2.10 or 192.0.2.0/24" />
+                            <div class="form-text">Leave blank by default. Use the source IP or CIDR visible to Proxmox.</div>
+                        </div>
+                        <div class="form-text">Generation uses the configured root@pam password. Imported keys must already be authorized. First SSH connection trusts the observed host fingerprint.</div>
+                    </div>
                     <div class="alert alert-danger d-none" id="wizErrorSummary"></div>
                 </div>
 
@@ -657,6 +902,159 @@
 @section Scripts {
     <script>
         document.addEventListener('DOMContentLoaded', function () {
+            function bindSshMethod(selectId, importId, sourceId) {
+                const select = document.getElementById(selectId);
+                const imported = document.getElementById(importId);
+                const source = document.getElementById(sourceId);
+                if (!select || !imported || !source) return;
+                const sync = () => {
+                    imported.hidden = select.value !== 'import';
+                    source.hidden = select.value !== 'generate';
+                    for (const section of [imported, source]) {
+                        section.querySelectorAll('input, textarea').forEach(el => {
+                            el.disabled = section.hidden;
+                            if (section.hidden) el.value = '';
+                        });
+                    }
+                };
+                select.addEventListener('change', sync);
+                sync();
+            }
+            bindSshMethod('clusterSshMode', 'clusterSshImport', 'clusterSshSource');
+            bindSshMethod('wizSshMode', 'wizSshImport', 'wizSshSource');
+            bindSshMethod('manualSshMode', 'manualSshImport', 'manualSshSource');
+
+            // Select a new default when root eligibility changes; retain an
+            // explicit password/import choice while the username stays eligible.
+            function bindSetupSshDefault(usernameId, selectId, hintId) {
+                const username = document.getElementById(usernameId);
+                const select = document.getElementById(selectId);
+                const hint = document.getElementById(hintId);
+                if (!username || !select || !hint) return () => {};
+                const generate = select.querySelector('option[value="generate"]');
+                const password = select.querySelector('option[value="password"]');
+                let wasRoot = null;
+                function sync(reset = false) {
+                    const root = username.value.trim().toLowerCase() === 'root@pam';
+                    generate.disabled = !root;
+                    password.disabled = !root;
+                    hint.hidden = root;
+                    if (!root) select.value = 'import';
+                    else if (reset || wasRoot !== root) select.value = 'generate';
+                    wasRoot = root;
+                    select.dispatchEvent(new Event('change'));
+                }
+                username.addEventListener('input', () => sync());
+                username.addEventListener('change', () => sync());
+                sync(true);
+                return () => sync(true);
+            }
+            bindSetupSshDefault('Username', 'manualSshMode', 'manualSshRootHint');
+            const resetWizardSshDefault = bindSetupSshDefault('wizUsername', 'wizSshMode', 'wizSshRootHint');
+
+            const sshDialog = document.getElementById('sshHostKeyModal');
+            if (sshDialog && typeof bootstrap !== 'undefined') {
+                const modal = bootstrap.Modal.getOrCreateInstance(sshDialog);
+                const node = document.getElementById('sshHostKeyNode');
+                const status = document.getElementById('sshHostKeyStatus');
+                const details = document.getElementById('sshHostKeyDetails');
+                const stored = document.getElementById('sshHostKeyStored');
+                const offered = document.getElementById('sshHostKeyOffered');
+                const advice = document.getElementById('sshHostKeyAdvice');
+                const errorBox = document.getElementById('sshHostKeyError');
+                const confirmButton = document.getElementById('sshHostKeyConfirm');
+                const dismissButtons = sshDialog.querySelectorAll('[data-bs-dismiss="modal"]');
+                let request = null;
+                let saving = false;
+
+                async function post(url, data) {
+                    const response = await fetch(url, { method: 'POST', body: data, credentials: 'same-origin', cache: 'no-store' });
+                    let result;
+                    try { result = await response.json(); }
+                    catch { throw new Error('SSH request failed. Refresh the page and try again.'); }
+                    if (!response.ok) throw new Error(result.error || 'SSH request failed.');
+                    return result;
+                }
+                sshDialog.addEventListener('hide.bs.modal', event => {
+                    if (saving) event.preventDefault();
+                });
+                sshDialog.addEventListener('hidden.bs.modal', () => {
+                    const previous = request;
+                    request = null;
+                    confirmButton.disabled = true;
+                    if (previous) {
+                        previous.button.disabled = false;
+                        previous.button.focus();
+                    }
+                });
+
+                document.querySelectorAll('.js-ssh-recheck').forEach(form => {
+                    form.addEventListener('submit', async event => {
+                        event.preventDefault();
+                        if (request) return;
+                        const button = form.querySelector('button');
+                        const state = { form, button, token: null };
+                        request = state;
+                        button.disabled = true;
+                        node.textContent = form.dataset.hostName + ' · ' + form.dataset.hostAddress;
+                        status.textContent = 'Reading SSH host key…';
+                        status.hidden = false;
+                        details.hidden = true;
+                        errorBox.hidden = true;
+                        errorBox.textContent = '';
+                        confirmButton.textContent = 'Confirm & verify';
+                        confirmButton.disabled = true;
+                        modal.show(button);
+                        try {
+                            const preview = await post(form.action, new FormData(form));
+                            if (request !== state) return;
+                            state.token = preview.token;
+                            stored.textContent = preview.oldFingerprint || '(not pinned)';
+                            offered.textContent = preview.newFingerprint;
+                            const same = preview.oldFingerprint === preview.newFingerprint;
+                            advice.textContent = same
+                                ? 'The fingerprints match. Verify login to confirm SSH access.'
+                                : 'Verify the offered fingerprint independently on the Proxmox console before confirming this change.';
+                            confirmButton.textContent = same ? 'Verify login' : 'Confirm & verify';
+                            details.hidden = false;
+                            status.hidden = true;
+                            confirmButton.disabled = !state.token;
+                        } catch (error) {
+                            if (request !== state) return;
+                            status.hidden = true;
+                            errorBox.textContent = error.message || 'Could not read the SSH host key.';
+                            errorBox.hidden = false;
+                        }
+                    });
+                });
+                confirmButton.addEventListener('click', async () => {
+                    const state = request;
+                    if (!state || !state.token || saving) return;
+                    saving = true;
+                    confirmButton.disabled = true;
+                    dismissButtons.forEach(button => button.disabled = true);
+                    errorBox.hidden = true;
+                    status.textContent = 'Verifying SSH login…';
+                    status.hidden = false;
+                    try {
+                        const confirmation = new FormData(state.form);
+                        confirmation.append('token', state.token);
+                        confirmation.append('confirmed', 'true');
+                        const result = await post(state.form.dataset.confirmUrl, confirmation);
+                        if (!result.success) throw new Error('SSH host key verification was not confirmed.');
+                        window.location.reload();
+                    } catch (error) {
+                        status.hidden = true;
+                        errorBox.textContent = error.message || 'SSH host key verification failed.';
+                        errorBox.hidden = false;
+                        // Require a fresh fingerprint preview after any failed confirmation.
+                        state.token = null;
+                    } finally {
+                        saving = false;
+                        dismissButtons.forEach(button => button.disabled = false);
+                    }
+                });
+            }
             const params = new URLSearchParams(window.location.search);
             const tab = params.get('tab');
             const showTab = (btnSel) => {
@@ -839,6 +1237,8 @@
 
                 function toggle() {
                     tokenOptions.style.display = useSwitch.checked ? 'block' : 'none';
+                    const rotate = document.getElementById('rotateApiToken');
+                    if (rotate) rotate.disabled = !useSwitch.checked || !@((canManageInfrastructure && Model.SelectedCluster?.UseApiToken == true).ToString().ToLowerInvariant());
                     for (const field of tokenOptions.querySelectorAll('input'))
                         field.disabled = !useSwitch.checked;
                 }
@@ -1079,6 +1479,12 @@
                     return;
                 }
 
+                if (document.getElementById('wizSshMode').value === 'import' &&
+                    !document.getElementById('wizSshPrivateKey').value.trim()) {
+                    errorSummary.textContent = "Enter the pre-authorized root SSH private key.";
+                    errorSummary.classList.remove('d-none');
+                    return;
+                }
                 try {
                     const resp = await fetch('@Url.Action("CreateClusterFromDiscovery", "Settings")', {
                         method: 'POST',
@@ -1087,7 +1493,11 @@
                             clusterName: clusterName,
                             username: username.value,
                             password: password.value,
-                            nodes: nodes
+                            nodes: nodes,
+                            sshMode: document.getElementById('wizSshMode').value,
+                            sshPrivateKey: document.getElementById('wizSshPrivateKey').disabled ? null : document.getElementById('wizSshPrivateKey').value,
+                            sshPassphrase: document.getElementById('wizSshPassphrase').disabled ? null : document.getElementById('wizSshPassphrase').value,
+                            sshSourceAddress: document.getElementById('wizSshSourceAddress').disabled ? null : document.getElementById('wizSshSourceAddress').value
                         })
                     });
 
@@ -1122,6 +1532,10 @@
                 seedHost.value = "";
                 username.value = "root@pam";
                 password.value = "";
+                resetWizardSshDefault();
+                document.getElementById('wizSshPrivateKey').value = '';
+                document.getElementById('wizSshPassphrase').value = '';
+                document.getElementById('wizSshSourceAddress').value = '';
                 logBox.textContent = "";
                 nodesBody.innerHTML = "";
                 discoveryResult = null;

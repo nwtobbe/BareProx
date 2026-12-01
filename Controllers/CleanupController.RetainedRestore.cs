@@ -172,8 +172,7 @@ public partial class CleanupController
             var host = cluster.Hosts.Single(h => h.Id == r.HostId);
             var mounts = await _netappVolumeService.GetVolumesWithMountInfoByUuidAsync(
                 r.ControllerId, r.VolumeUuid, ct);
-            using var ssh = new SshClient(host.HostAddress, cluster.Username.Split('@')[0],
-                HttpContext.RequestServices.GetRequiredService<IEncryptionService>().Decrypt(cluster.PasswordHash));
+            using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, HttpContext.RequestServices.GetRequiredService<IEncryptionService>());
             await ssh.ConnectAsync(ct);
             if (!string.Equals(await RestoreService.RunRestoreCommandAsync(ssh, "hostname -s", ct),
                 host.Hostname, StringComparison.OrdinalIgnoreCase))

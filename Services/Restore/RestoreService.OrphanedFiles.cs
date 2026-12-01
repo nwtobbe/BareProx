@@ -94,8 +94,7 @@ public partial class RestoreService
                     await RunRestoreCommandAsync(targetSsh, command, ct, commandTimeout: commandTimeout);
                 else
                 {
-                    using var ssh = new SshClient(node.HostAddress, cluster.Username.Split('@')[0],
-                        services.GetRequiredService<IEncryptionService>().Decrypt(cluster.PasswordHash));
+                    using var ssh = new BareProx.Services.ProxmoxSshClient(node, cluster, services.GetRequiredService<IEncryptionService>());
                     await ssh.ConnectAsync(ct);
                     await RunRestoreCommandAsync(ssh, command, ct, commandTimeout: commandTimeout);
                 }

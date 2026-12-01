@@ -82,8 +82,43 @@
         const selected = sourceFilter.value;
         sources = names;
         sourceFilter.replaceChildren(new Option('All services', ''));
-        for (const name of names) sourceFilter.add(new Option(name, name));
-        if (selected && !names.includes(selected)) sourceFilter.add(new Option(selected, selected));
+        const groups = new Map();
+        const available = selected && !names.includes(selected) ? [...names, selected] : names;
+        function groupOf(name) {
+            if (name.startsWith('BareProx.Services.')) {
+                const parts = name.slice('BareProx.Services.'.length).split('.');
+                return parts.length > 1 ? parts[0] : 'BareProx services';
+            }
+            if (name.startsWith('BareProx.Controllers.')) return 'Controllers';
+            if (name.startsWith('BareProx.')) return 'BareProx';
+            if (name.startsWith('Microsoft.')) return 'Microsoft';
+            if (name.startsWith('System.')) return 'System';
+            return 'Other';
+        }
+        for (const name of available) {
+            const group = groupOf(name);
+            if (!groups.has(group)) groups.set(group, []);
+            groups.get(group).push(name);
+        }
+        for (const [label, members] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+            const group = document.createElement('optgroup');
+            group.label = label;
+            const counts = new Map();
+            for (const name of members) {
+                const short = name.split('.').at(-1);
+                counts.set(short, (counts.get(short) || 0) + 1);
+            }
+            for (const name of [...members].sort((a, b) =>
+                a.split('.').at(-1).localeCompare(b.split('.').at(-1)) || a.localeCompare(b))) {
+                const short = name.split('.').at(-1);
+                const option = new Option(counts.get(short) > 1
+                    ? name.replace(/^BareProx\.Services\./, '').replace(/^BareProx\./, '')
+                    : short, name);
+                option.title = name;
+                group.append(option);
+            }
+            sourceFilter.append(group);
+        }
         sourceFilter.value = selected;
     }
 

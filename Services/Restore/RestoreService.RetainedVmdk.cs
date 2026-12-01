@@ -47,8 +47,7 @@ public partial class RestoreService
         var storage = refs.Select(d => d.Storage).Distinct(StringComparer.Ordinal).Single();
         var mounts = await services.GetRequiredService<INetappVolumeService>()
             .GetVolumesWithMountInfoByUuidAsync(model.ControllerId, cloneUuid, ct);
-        using var ssh = new SshClient(host.HostAddress, cluster.Username.Split('@')[0],
-            services.GetRequiredService<IEncryptionService>().Decrypt(cluster.PasswordHash));
+        using var ssh = new BareProx.Services.ProxmoxSshClient(host, cluster, services.GetRequiredService<IEncryptionService>());
         await ssh.ConnectAsync(ct);
         if (!string.Equals(await RunRestoreCommandAsync(ssh, "hostname -s", ct), host.Hostname,
             StringComparison.OrdinalIgnoreCase))
