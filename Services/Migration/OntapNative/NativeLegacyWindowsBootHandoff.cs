@@ -145,6 +145,7 @@ internal static class NativeLegacyWindowsBootHandoff
 
         var bootVolume = expected["sata0"];
         var initialDrive = first.GetProperty("sata0").GetString();
+        // Accept the legacy discard option on an already-created SATA disk, but do not carry it to SCSI.
         var allowedSataOptions = new HashSet<string>(StringComparer.Ordinal) { "discard=on", "ssd=1" };
         if (initialDrive is null || initialDrive.Split(',').Skip(1).Any(option =>
             !allowedSataOptions.Contains(option) && !Regex.IsMatch(option, @"\Asize=[0-9]+[KMGT]?\z")))
@@ -189,7 +190,7 @@ internal static class NativeLegacyWindowsBootHandoff
         // Keep the original size= (display only) when moving the boot disk.
         var sizeOption = initialDrive.Split(',').Skip(1)
             .FirstOrDefault(option => option.StartsWith("size=", StringComparison.Ordinal));
-        Run(ssh, $"qm set {id} --scsi0 {bootVolume},iothread=1,discard=on,ssd=1{(sizeOption is null ? "" : "," + sizeOption)} --boot order=scsi0 --digest {Digest(detached)}",
+        Run(ssh, $"qm set {id} --scsi0 {bootVolume},iothread=1,ssd=1{(sizeOption is null ? "" : "," + sizeOption)} --boot order=scsi0 --digest {Digest(detached)}",
             TimeSpan.FromSeconds(40), ct);
         expected.Add("scsi0", bootVolume);
         RequireLayout(ReadConfig(ssh, node, id, ct), expected, "scsi0");

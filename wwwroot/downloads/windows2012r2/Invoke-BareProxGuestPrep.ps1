@@ -542,31 +542,51 @@ function Get-GuestSoftware {
         }
     }
     $agent = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\QEMU-GA' -ErrorAction SilentlyContinue
-    $installed = $null -ne $agent -and [bool]$agent.ImagePath
-    $status = 'NotInstalled'
-    if ($installed) { $status = 'Installed (runtime status not checked)' }
-    [pscustomobject]@{ DriverPackageInstalled=$drivers; AgentServiceInstalled=$installed; AgentServiceStatus=$status }
+    $service = Get-Service -Name 'QEMU-GA' -ErrorAction SilentlyContinue
+    $installed = $false
+    if ($null -ne $agent -and $null -ne $service -and [bool]$agent.ImagePath) {
+        $image = [Environment]::ExpandEnvironmentVariables([string]$agent.ImagePath)
+        if ($image -match '^\s*(?:"([^"]+)"|(.+?\.exe))(?=\s|$)') {
+            $binary = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+            $installed = [IO.Path]::IsPathRooted($binary) -and
+                [IO.Path]::GetFileName($binary) -ieq 'qemu-ga.exe' -and
+                (Test-Path -LiteralPath $binary -PathType Leaf)
+        }
+    }
+    $status = 'NotInstalledOrInvalid'
+    if ($installed) { $status = [string]$service.Status }
+    [pscustomobject]@{ DriverPackageInstalled=$drivers; AgentServiceInstalled=$installed; AgentServiceStatus=$status;
+        AgentAutomaticStart=($installed -and [int]$agent.Start -eq 2) }
 }
 function Install-GuestSoftware([string]$Drivers, [string]$Agent, [string]$Logs, [bool]$Independent) {
     Assert-Administrator
     $Drivers = Require-File $Drivers; $Agent = Require-File $Agent
     if (-not (Get-ScsiState).Prepared) { throw 'Verified boot-critical SCSI binding is required before MSI installation.' }
     $before = Get-GuestSoftware
-    if ($Independent -and $before.DriverPackageInstalled -ne $before.AgentServiceInstalled) { throw 'Partial guest software installation; manual reconciliation required.' }
-    $already = $Independent -and $before.DriverPackageInstalled -and $before.AgentServiceInstalled
+    $already = $before.DriverPackageInstalled -and $before.AgentServiceInstalled -and $before.AgentAutomaticStart
     $actions = New-Object 'System.Collections.Generic.List[string]'
-    if (-not $already) {
-        $Logs = [IO.Path]::GetFullPath($Logs)
-        [void][IO.Directory]::CreateDirectory($Logs)
-        foreach ($item in @(@($Drivers,'virtio-drivers-msi.log'),@($Agent,'qemu-guest-agent-msi.log'))) {
-            $log = Join-Path $Logs $item[1]
-            $result = Invoke-Native (Join-Path $env:WINDIR 'System32\msiexec.exe') ('/i "' + $item[0] + '" /qn /norestart /L*v "' + $log + '"') 600000
-            if ($result.ExitCode -notin @(0,3010)) { throw "MSI failed (exit $($result.ExitCode)); inspect $log" }
-            $actions.Add("$($item[1]): exit $($result.ExitCode)")
-            if ($result.ExitCode -eq 3010) { $actions.Add('Reboot requested by MSI; deferred to migration orchestrator.') }
+    $Logs = [IO.Path]::GetFullPath($Logs)
+    # Check each component independently. Do not reinstall an existing
+    # working agent just because the driver package is absent (or vice versa).
+    foreach ($item in @(@($Drivers,'virtio-drivers-msi.log','DriverPackageInstalled'),@($Agent,'qemu-guest-agent-msi.log','AgentServiceInstalled'))) {
+        $current = Get-GuestSoftware
+        if ($current.($item[2])) {
+            $actions.Add("$($item[2]): already installed; MSI skipped.")
+            continue
         }
+        [void][IO.Directory]::CreateDirectory($Logs)
+        $log = Join-Path $Logs $item[1]
+        $result = Invoke-Native (Join-Path $env:WINDIR 'System32\msiexec.exe') ('/i "' + $item[0] + '" /qn /norestart /L*v "' + $log + '"') 600000
+        if ($result.ExitCode -notin @(0,3010)) { throw "MSI failed (exit $($result.ExitCode)); inspect $log" }
+        $actions.Add("$($item[1]): exit $($result.ExitCode)")
+        if ($result.ExitCode -eq 3010) { $actions.Add('Reboot requested by MSI; deferred to migration orchestrator.') }
     }
     $after = Get-GuestSoftware
+    if ($after.AgentServiceInstalled -and -not $after.AgentAutomaticStart) {
+        Set-Service -Name 'QEMU-GA' -StartupType Automatic -ErrorAction Stop
+        $actions.Add('QEMU Guest Agent startup set to Automatic for destination boot.')
+        $after = Get-GuestSoftware
+    }
     $scsi = Get-ScsiState
     # An MSI can update vioscsi and change its service start/override.
     # Re-confirm boot-start *after* both installers, not just before them.
@@ -580,7 +600,7 @@ function Install-GuestSoftware([string]$Drivers, [string]$Agent, [string]$Logs, 
         $actions.Add('Rechecked and restored vioscsi boot-start settings after guest software MSI')
         $scsi = Get-ScsiState
     }
-    $ok = $scsi.Prepared -and $after.DriverPackageInstalled -and $after.AgentServiceInstalled
+    $ok = $scsi.Prepared -and $after.DriverPackageInstalled -and $after.AgentServiceInstalled -and $after.AgentAutomaticStart
     $state = 'Verified'; if ($already) { $state = 'AlreadySatisfied' }; if (-not $ok) { $state = 'Failed' }
     [pscustomobject]@{ Success=$ok; Operation='InstallGuestAgentAndDrivers'; State=$state; DriverPackageInstalled=$after.DriverPackageInstalled; AgentServiceInstalled=$after.AgentServiceInstalled; AgentServiceStatus=$after.AgentServiceStatus; SourceScsiBindingVerified=$scsi.Prepared; GuestAgentRuntimeReady=$false; RebootNotRequested=$true; ObservedUtc=[datetime]::UtcNow.ToString('o'); Actions=$actions.ToArray() }
 }
@@ -607,10 +627,12 @@ function Read-Selection([string]$Value) {
     if (@($selected | Where-Object { $_ -cin @('RemoveVmci','RemoveVmciAfterFirstBoot','RemoveUnwantedHardware') }).Count -and $selected -cnotcontains 'UninstallVmwareTools') { throw 'VMCI and hardware cleanup require VMware Tools uninstall.' }
     return ,$selected
 }
-function Get-InitialStages($Selection) {
-    $stages=@('scsi','verify-scsi')
-    if ($Selection -ccontains 'InstallGuestAgentAndDrivers') { $stages+='guest-software' }
-    return ,@($stages + @('network-capture','storage-capture','firstboot'))
+function Get-InitialStages($Selection, [bool]$Deferred=$false) {
+    $stages=@(if ($Deferred) { 'legacy-guest-software' } else { 'scsi'; 'verify-scsi' })
+    if (-not $Deferred -and $Selection -ccontains 'InstallGuestAgentAndDrivers') { $stages+='guest-software' }
+    if ($Selection -ccontains 'PreserveIpAddresses') { $stages+='network-capture' }
+    if ($Selection -ccontains 'OnlineDisks') { $stages+='storage-capture' }
+    return ,@($stages + @('firstboot'))
 }
 
 #endregion
@@ -806,13 +828,15 @@ function Invoke-AutoPrep([hashtable]$Options) {
             if ($selection -ccontains 'RemoveVmci') { $Options['--disable-vmci']=$true }
         } else {
             $software=-not $deferred -and $selection -ccontains 'InstallGuestAgentAndDrivers'
-            if ($Options.ContainsKey('--virtio-scsi') -eq $deferred -or -not $Options['--network'] -or -not $Options['--firstboot'] -or $Options.ContainsKey('--qemu-agent') -ne $software -or $Options.ContainsKey('--virtio-drivers') -ne $software -or $Options['--uninstall-vmware-tools'] -or $Options['--disable-vmci'] -or $Options['--shutdown']) { throw 'Preparation command does not match the saved operation selection.' }
+            $captureNetwork=$selection -ccontains 'PreserveIpAddresses'
+            if ($Options.ContainsKey('--virtio-scsi') -eq $deferred -or $Options.ContainsKey('--network') -ne $captureNetwork -or $Options.ContainsKey('--mapping-json') -ne $captureNetwork -or -not $Options['--firstboot'] -or $Options.ContainsKey('--qemu-agent') -ne $software -or $Options.ContainsKey('--virtio-drivers') -ne $software -or $Options['--uninstall-vmware-tools'] -or $Options['--disable-vmci'] -or $Options['--shutdown']) { throw 'Preparation command does not match the saved operation selection.' }
         }
     }
     if (-not @($stages | Where-Object { $Options.ContainsKey($_) }).Count) { throw 'Select at least one preparation stage.' }
     if ($Options['--disable-vmci'] -and -not $Options['--uninstall-vmware-tools']) { throw 'VMCI disable requires VMware Tools uninstall.' }
     if (-not $final -and $Options['--shutdown'] -and (-not $Options['--virtio-scsi'] -or -not $Options['--firstboot'] -or -not $Options['--uninstall-vmware-tools'] -or -not $Options['--disable-vmci'])) { throw 'Shutdown requires SCSI preparation, firstboot, Tools uninstall and VMCI disable.' }
-    if ($Options['--firstboot'] -and -not $Options['--network']) { throw 'Firstboot requires fresh network capture.' }
+    if ($null -eq $selection -and $Options['--firstboot'] -and -not $Options['--network']) { throw 'Bundled firstboot requires fresh network capture.' }
+    $captureStorage=[bool]$Options['--firstboot'] -and ($null -eq $selection -or $selection -ccontains 'OnlineDisks')
     if ($Options.ContainsKey('--virtio-drivers') -ne $Options.ContainsKey('--qemu-agent') -or ($Options['--virtio-drivers'] -and -not $Options['--virtio-scsi'])) { throw 'MSI installation requires SCSI, drivers and guest agent together.' }
     if ($Options['--cleanup-workdir'] -and -not $Options['--firstboot']) { throw 'Cleanup workdir requires firstboot.' }
     if ($Options['--mapping-json'] -and -not $Options['--network']) { throw 'NIC mapping requires network capture.' }
@@ -827,7 +851,7 @@ function Invoke-AutoPrep([hashtable]$Options) {
     $network=Join-Path $workdir 'network.json'; $storage=Join-Path $workdir 'storage.json'; $runner=Join-Path $workdir 'BareProx-FirstBoot.ps1'
     $manifest=Join-Path $workdir 'autoprep-result.json'
     if (-not $Options['--apply']) {
-        return [ordered]@{ Success=$true; Mode='Plan'; Stages=@($stages | Where-Object { $Options.ContainsKey($_) }); Workdir=$workdir; NetworkJson=$network; StorageJson=$(if ($Options['--firstboot']) { $storage } else { $null }); FirstBootScript=$runner; ShutdownRequested=[bool]$Options['--shutdown']; Message='Plan only; repeat with --apply --yes after review.' }
+        return [ordered]@{ Success=$true; Mode='Plan'; Stages=@($stages | Where-Object { $Options.ContainsKey($_) }); Workdir=$workdir; NetworkJson=$network; StorageJson=$(if ($captureStorage) { $storage } else { $null }); FirstBootScript=$runner; ShutdownRequested=[bool]$Options['--shutdown']; Message='Plan only; repeat with --apply --yes after review.' }
     }
     Assert-Administrator
     [void][IO.Directory]::CreateDirectory($workdir)
@@ -835,7 +859,7 @@ function Invoke-AutoPrep([hashtable]$Options) {
         $info=Get-Item -LiteralPath (Require-File $manifest)
         if ($info.Length -lt 1 -or $info.Length -gt 131072) { throw 'Original preparation report size invalid.' }
         $original=[IO.File]::ReadAllText($manifest) | ConvertFrom-Json
-        $expected=if ($deferred) { @('legacy-guest-software','network-capture','storage-capture','firstboot') } else { Get-InitialStages $selection }
+        $expected=Get-InitialStages $selection $deferred
         if ([bool]$original.DeferredVirtio -ne $deferred) { throw 'Original preparation used a different VirtIO installation phase.' }
         if ($original.Success -ne $true -or $original.SelectionVersion -ne 2 -or $original.Phase -cne 'Prepare' -or (@($original.SelectedOperations) -join ',') -cne ($selection -join ',') -or @($original.Stages).Count -ne $expected.Count) { throw 'Finalization lacks matching successful original preparation report.' }
         for ($i=0; $i -lt $expected.Count; $i++) {
@@ -909,9 +933,13 @@ function Invoke-AutoPrep([hashtable]$Options) {
             Run-Stage 'guest-software' @('prepare-all','--inf',$Options['--inf'],'--drivers-msi',$Options['--drivers-msi'],'--agent-msi',$Options['--agent-msi']) { param($r) $r.Prepared -eq $true }
         }
         if ($Options['--network']) { Run-Stage 'network-capture' @('capture-network') { param($r) $null -ne $r.NetworkAdaptersByMac } }
-        if ($Options['--firstboot']) {
+        if ($captureStorage) {
             Run-Stage 'storage-capture' @('capture-storage') { param($r) $r.Success -eq $true -and @($r.Disks).Count -gt 0 -and $r.CdDvdDrives -is [array] }
-            $command=@('generate-postmigration','--script',$runner,'--network-json',$network,'--storage-json',$storage,'--register','--apply','--yes')
+        }
+        if ($Options['--firstboot']) {
+            $command=@('generate-postmigration','--script',$runner,'--register','--apply','--yes')
+            if ($Options['--network']) { $command+=@('--network-json',$network) }
+            if ($captureStorage) { $command+=@('--storage-json',$storage) }
             foreach ($key in @('--mapping-json','--cleanup-workdir','--selected-operations')) { if ($Options[$key]) { $command+=@($key,$Options[$key]) } }
             if ($deferred) { $command+='--defer-virtio' }
             Run-Stage 'firstboot' $command { param($r) $r.Success -eq $true -and $r.Registered -eq $true -and [IO.File]::Exists($runner) }
@@ -941,7 +969,8 @@ function Invoke-AutoPrep([hashtable]$Options) {
         if ($Options['--virtio-scsi']) { $required+=@('scsi','verify-scsi') }
         if ($Options['--virtio-drivers']) { $required+='guest-software' }
         if ($Options['--network']) { $required+='network-capture' }
-        if ($Options['--firstboot']) { $required+=@('storage-capture','firstboot') }
+        if ($captureStorage) { $required+='storage-capture' }
+        if ($Options['--firstboot']) { $required+='firstboot' }
         $bootStages=@($completed | Where-Object { $_.Name -ne 'vmware-tools' })
         if ($bootStages.Count -ne $required.Count) { throw 'Required preparation stages are incomplete.' }
         for ($i=0; $i -lt $required.Count; $i++) {
@@ -1776,8 +1805,19 @@ try {
     $disks = @(Get-Disk -ErrorAction Stop)
     if ($disks.Count -eq 0) { throw 'No Windows disks found.' }
     $seenIdentities = @{}
+    $uninitialized = New-Object 'System.Collections.Generic.List[object]'
     $entries = @(
         foreach ($disk in $disks) {
+            # RAW disks have no durable GPT/MBR identity or partitions to
+            # reconcile. Preserve them in the capture as diagnostics only.
+            # Never match by disk number or size, initialize, or online them.
+            if ([string]$disk.PartitionStyle -eq 'RAW' -and -not $disk.IsBoot -and -not $disk.IsSystem) {
+                $uninitialized.Add([pscustomobject][ordered]@{
+                    SourceNumber=[int]$disk.Number; PartitionStyle='RAW'; Size=[string]$disk.Size
+                    WasOffline=[bool]$disk.IsOffline; WasReadOnly=[bool]$disk.IsReadOnly
+                })
+                continue
+            }
             $key = DiskKey $disk
             if (-not $key) { throw "Disk $($disk.Number) has no stable GPT GUID or MBR signature. Storage capture cannot safely match it after migration." }
             # Compare actual disk identity STRINGS while enumerating Get-Disk.
@@ -1815,6 +1855,7 @@ try {
             }
         }
     )
+    if ($entries.Count -eq 0) { throw 'No initialized Windows disk with a stable identity found.' }
     $letters = @($entries | ForEach-Object { $_.Partitions } | Where-Object { $_.DriveLetter } | ForEach-Object { $_.DriveLetter })
     if (@($letters | Group-Object | Where-Object Count -gt 1).Count -gt 0) {
         throw 'Duplicate source partition drive letters detected.'
@@ -1828,8 +1869,9 @@ try {
         CapturedAtUtc = [DateTime]::UtcNow.ToString('o')
         ComputerName = $env:COMPUTERNAME
         Disks = $entries
+        UninitializedDisks = @($uninitialized.ToArray())
         CdDvdDrives = $optical
-        Message = "Captured $($entries.Count) disk(s) and $($optical.Count) optical drive(s)."
+        Message = "Captured $($entries.Count) identifiable disk(s) and $($optical.Count) optical drive(s); $($uninitialized.Count) uninitialized disk(s) recorded but excluded from reconciliation."
     } | ConvertTo-Json -Depth 14 -Compress
 } catch {
     [ordered]@{ Success = $false; SchemaVersion = 1; Message = [string]$_.Exception.Message } | ConvertTo-Json -Compress
@@ -2598,6 +2640,7 @@ try {
     )
     $result = [ordered]@{ Success = $true; SchemaVersion = 1; Applied = $env:BAREPROX_STORAGE_APPLY -eq '1';
         DisksVerified = 0; DisksOnlined = 0; SanPolicyDisksOnlined = 0; SanPolicyReadOnlyCleared = 0;
+        UninitializedDisksExcluded = @($snapshot.UninitializedDisks | Where-Object { $null -ne $_ }).Count;
         LettersRestored = 0; MountPathsRestored = 0;
         OpticalConflictsCleared = 0; OpticalDriveMoves = @(); OpticalMovePlan = @(
             foreach ($move in $opticalMoves) { [ordered]@{ From = $move.From; To = $move.To } }
@@ -2797,6 +2840,9 @@ try {
     $result.Message = if ($result.Applied) {
         "Verified $($result.DisksVerified) disk(s); onlined $($result.DisksOnlined) ($($result.SanPolicyDisksOnlined) under OfflineShared policy; $($result.SanPolicyReadOnlyCleared) policy read-only flags cleared); restored $($result.LettersRestored) letter(s), $($result.MountPathsRestored) folder mount(s); relocated $($result.OpticalConflictsCleared) optical drive(s)."
     } else { "Storage reconciliation preview succeeded. No disks or mount points were changed." }
+    if ($result.UninitializedDisksExcluded -gt 0) {
+        $result.Message += " $($result.UninitializedDisksExcluded) uninitialized source disk(s) excluded from online/partition reconciliation."
+    }
     $result | ConvertTo-Json -Depth 8 -Compress
 } catch {
     # A different disk can have been successfully onlined before one later
@@ -4242,13 +4288,16 @@ try {
                 $software = Install-GuestSoftware $options['--drivers-msi'] $options['--agent-msi'] $logs $false
                 $state.Prepared = $state.Prepared -and $software.Success
                 $state.Actions = $software.Actions
+                if ($software.Success) {
+                    $state.Message = if ($software.State -eq 'AlreadySatisfied') { 'QEMU Guest Agent and VirtIO drivers already installed and verified; no MSI reinstall.' } else { 'Required guest software verified; installed only missing components and ensured automatic agent startup.' }
+                }
             }
             Write-Result $state $output
             if ($state.Prepared) { exit 0 }; exit 3
         }
         'verify-guest-software' {
             $software = Get-GuestSoftware; $scsi = (Get-ScsiState).Prepared
-            $ok = $scsi -and $software.DriverPackageInstalled -and $software.AgentServiceInstalled
+            $ok = $scsi -and $software.DriverPackageInstalled -and $software.AgentServiceInstalled -and $software.AgentAutomaticStart
             $state='Failed'; if ($ok) { $state='Verified' }
             Write-Result ([ordered]@{ Success=$ok; Operation='InstallGuestAgentAndDrivers'; State=$state; SourceScsiBindingVerified=$scsi; DriverPackageInstalled=$software.DriverPackageInstalled; AgentServiceInstalled=$software.AgentServiceInstalled; AgentServiceStatus=$software.AgentServiceStatus; GuestAgentRuntimeReady=$false; ObservedUtc=[datetime]::UtcNow.ToString('o') }) $output
             if ($ok) { exit 0 }; exit 3

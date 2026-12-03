@@ -339,7 +339,7 @@ public sealed class NativeQcow2ProxmoxVmCreator
         foreach (var disk in disks.OrderBy(d => d.Bus).ThenBy(d => d.Slot))
         {
             var opts = disk.Bus is "virtio" or "scsi"
-                ? "iothread=1,discard=on,ssd=1" : "discard=on,ssd=1";
+                ? "iothread=1,ssd=1" : "ssd=1";
             if (sizes is not null &&
                 sizes.TryGetValue(disk.Bus + disk.Slot.ToString(CultureInfo.InvariantCulture), out var bytes))
                 opts += ",size=" + FormatSize(bytes);

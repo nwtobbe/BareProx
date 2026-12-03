@@ -47,7 +47,62 @@ public static class BareProxPermissions
     public const string MigrationView = "migration.view";
     public const string MigrationManage = "migration.manage";
     public const string MigrationSettingsView = "migration.settings.view";
-    public const string MigrationSettingsManage = "migration.settings.manage";
+    public const string MigrationSettingsManage = "migration.settings.manage"; // legacy/derived aggregate, never editable
+    public const string MigrationDatastoresView = "migration.settings.datastores.view";
+    public const string MigrationDatastoresManage = "migration.settings.datastores.manage";
+    public const string MigrationVmidView = "migration.settings.vmid.view";
+    public const string MigrationVmidManage = "migration.settings.vmid.manage";
+    public const string MigrationVCenterView = "migration.settings.vcenter.view";
+    public const string MigrationVCenterManage = "migration.settings.vcenter.manage";
+    public const string MigrationConcurrencyView = "migration.settings.concurrency.view";
+    public const string MigrationConcurrencyManage = "migration.settings.concurrency.manage";
+    public const string MigrationVerificationView = "migration.settings.verification.view";
+    public const string MigrationVerificationManage = "migration.settings.verification.manage";
+    public const string MigrationTimeoutsView = "migration.settings.timeouts.view";
+    public const string MigrationTimeoutsManage = "migration.settings.timeouts.manage";
+    public const string MigrationLinuxPackagesView = "migration.settings.linuxpackages.view";
+    public const string MigrationLinuxPackagesManage = "migration.settings.linuxpackages.manage";
+
+    public static readonly IReadOnlyList<string> MigrationSettingsPanes =
+        Array.AsReadOnly(new[] { "datastores", "vmid", "vcenter", "concurrency", "verification", "timeouts", "linuxpackages" });
+
+    public static string? MigrationPanePermission(string? pane, bool manage) => pane switch
+    {
+        "datastores" => manage ? MigrationDatastoresManage : MigrationDatastoresView,
+        "vmid" => manage ? MigrationVmidManage : MigrationVmidView,
+        "vcenter" => manage ? MigrationVCenterManage : MigrationVCenterView,
+        "concurrency" => manage ? MigrationConcurrencyManage : MigrationConcurrencyView,
+        "verification" => manage ? MigrationVerificationManage : MigrationVerificationView,
+        "timeouts" => manage ? MigrationTimeoutsManage : MigrationTimeoutsView,
+        "linuxpackages" => manage ? MigrationLinuxPackagesManage : MigrationLinuxPackagesView,
+        _ => null
+    };
+
+    public static bool IsLegacyMigrationSettingsPermission(string permission) =>
+        permission is MigrationSettingsView or MigrationSettingsManage or MigrationConfigure;
+
+    public static bool IsMigrationPanePermission(string permission) =>
+        MigrationSettingsPanes.Any(p => MigrationPanePermission(p, false) == permission ||
+            MigrationPanePermission(p, true) == permission);
+
+    public static string PermissionLabel(string permission) => permission switch
+    {
+        MigrationDatastoresView => "Migration datastores — View",
+        MigrationDatastoresManage => "Migration datastores — Manage",
+        MigrationVmidView => "Destination VMID — View",
+        MigrationVmidManage => "Destination VMID — Manage",
+        MigrationVCenterView => "vCenter credentials — View",
+        MigrationVCenterManage => "vCenter credentials — Manage",
+        MigrationConcurrencyView => "Migration concurrency — View",
+        MigrationConcurrencyManage => "Migration concurrency — Manage",
+        MigrationVerificationView => "Disk verification — View",
+        MigrationVerificationManage => "Disk verification — Manage",
+        MigrationTimeoutsView => "Migration timeouts — View",
+        MigrationTimeoutsManage => "Migration timeouts — Manage",
+        MigrationLinuxPackagesView => "Linux offline packages — View",
+        MigrationLinuxPackagesManage => "Linux offline packages — Manage",
+        _ => permission
+    };
     public const string MigrationQueue = "migration.queue";
     public const string MigrationExecute = "migration.execute";
     public const string MigrationConfigure = "migration.configure";
@@ -71,6 +126,13 @@ public static class BareProxPermissions
         BackupManage => BackupView,
         MigrationManage => MigrationView,
         MigrationSettingsManage => MigrationSettingsView,
+        MigrationDatastoresManage => MigrationDatastoresView,
+        MigrationVmidManage => MigrationVmidView,
+        MigrationVCenterManage => MigrationVCenterView,
+        MigrationConcurrencyManage => MigrationConcurrencyView,
+        MigrationVerificationManage => MigrationVerificationView,
+        MigrationTimeoutsManage => MigrationTimeoutsView,
+        MigrationLinuxPackagesManage => MigrationLinuxPackagesView,
         SettingsManage => SettingsView,
         UsersManage => UsersView,
         _ => null
@@ -93,6 +155,7 @@ public static class BareProxPermissions
         DashboardView, InfrastructureView, InfrastructureManage,
         BackupView, BackupManage, BackupRun, BackupRestore,
         MigrationView, MigrationManage, MigrationSettingsView, MigrationSettingsManage,
+        MigrationDatastoresView, MigrationDatastoresManage, MigrationVmidView, MigrationVmidManage, MigrationVCenterView, MigrationVCenterManage, MigrationConcurrencyView, MigrationConcurrencyManage, MigrationVerificationView, MigrationVerificationManage, MigrationTimeoutsView, MigrationTimeoutsManage, MigrationLinuxPackagesView, MigrationLinuxPackagesManage,
         MigrationQueue, MigrationExecute, MigrationConfigure, MigrationRefresh, MigrationRevert,
         MigrationRecover, ReportsView, ReportsSend, SettingsView, SettingsManage, UsersView, UsersManage
     };
@@ -114,6 +177,10 @@ public static class BareProxRoles
     public static bool CanAccessSettings(IEnumerable<string> roles) =>
         roles.Any(role => !string.Equals(role, Viewer, StringComparison.OrdinalIgnoreCase));
 
+    // A role edited after the granular-permission upgrade must not be
+    // mistaken for an old untouched stock role, even if its grants match.
+    internal const string GranularRoleClaimType = "bareprox.role.granular-settings";
+    private const string GranularRoleMarker = "__granular-settings-role";
     private static readonly string[] PreviousMigrationOperatorDefaults =
     {
         BareProxPermissions.DashboardView, BareProxPermissions.InfrastructureView,
@@ -129,7 +196,8 @@ public static class BareProxRoles
         if (!string.Equals(role, MigrationOperator, StringComparison.OrdinalIgnoreCase))
             return true;
 
-        return permission is BareProxPermissions.DashboardView or BareProxPermissions.MigrationView or
+        return BareProxPermissions.IsMigrationPanePermission(permission) ||
+            permission is BareProxPermissions.DashboardView or BareProxPermissions.MigrationView or
             BareProxPermissions.MigrationManage or BareProxPermissions.MigrationSettingsView or
             BareProxPermissions.MigrationSettingsManage or BareProxPermissions.MigrationConfigure or
             BareProxPermissions.MigrationQueue or BareProxPermissions.MigrationExecute or
@@ -141,16 +209,30 @@ public static class BareProxRoles
     public static HashSet<string> ConfiguredPermissions(string role, IEnumerable<string> permissions)
     {
         var configured = permissions.ToHashSet(StringComparer.Ordinal);
-        // Upgrade the previous default set without overwriting customized role claims.
-        if (string.Equals(role, MigrationOperator, StringComparison.OrdinalIgnoreCase) &&
+        // Ignore retired experimental conversion grants on existing roles.
+        configured.Remove("migration.settings.conversion.view");
+        configured.Remove("migration.settings.conversion.manage");
+        var granular = configured.Remove(GranularRoleMarker);
+        // Preserve the pre-existing stock-role upgrade behavior exactly once
+        // until an administrator explicitly saves the role with granular grants.
+        if (!granular && string.Equals(role, MigrationOperator, StringComparison.OrdinalIgnoreCase) &&
             configured.SetEquals(PreviousMigrationOperatorDefaults))
-        {
             configured = Defaults[MigrationOperator].ToHashSet(StringComparer.Ordinal);
+
+        if (IsAdministrator(role))
+            return BareProxPermissions.All.Where(p => !BareProxPermissions.IsLegacyMigrationSettingsPermission(p))
+                .ToHashSet(StringComparer.Ordinal);
+
+        // Project old grants onto the formerly accessible panes only. Linux
+        // packages was administrator-only and must never be granted by upgrade.
+        var legacyManage = configured.Remove(BareProxPermissions.MigrationSettingsManage);
+        legacyManage |= configured.Remove(BareProxPermissions.MigrationConfigure);
+        var legacyView = configured.Remove(BareProxPermissions.MigrationSettingsView);
+        foreach (var pane in BareProxPermissions.MigrationSettingsPanes.Where(p => p != "linuxpackages"))
+        {
+            if (legacyManage) configured.Add(BareProxPermissions.MigrationPanePermission(pane, true)!);
+            if (legacyView) configured.Add(BareProxPermissions.MigrationPanePermission(pane, false)!);
         }
-
-        if (configured.Remove(BareProxPermissions.MigrationConfigure))
-            configured.Add(BareProxPermissions.MigrationSettingsManage);
-
         configured.RemoveWhere(permission => !CanGrant(role, permission));
         BareProxPermissions.IncludeViewPermissions(configured);
         return configured;
@@ -161,13 +243,30 @@ public static class BareProxRoles
         var effective = ConfiguredPermissions(role, permissions);
         if (effective.Contains(BareProxPermissions.MigrationManage))
             effective.UnionWith(BareProxPermissions.MigrationManagedActions);
-        if (effective.Contains(BareProxPermissions.MigrationSettingsManage))
+        // Aggregate policies serve only the shared settings route and parent
+        // navigation. Each actual pane/action must enforce its own permission.
+        if (BareProxPermissions.MigrationSettingsPanes.Any(p =>
+            effective.Contains(BareProxPermissions.MigrationPanePermission(p, false)!)))
+            effective.Add(BareProxPermissions.MigrationSettingsView);
+        if (BareProxPermissions.MigrationSettingsPanes.Any(p =>
+            effective.Contains(BareProxPermissions.MigrationPanePermission(p, true)!)))
+        {
+            effective.Add(BareProxPermissions.MigrationSettingsManage);
             effective.Add(BareProxPermissions.MigrationConfigure);
+        }
         return effective;
     }
 
-    public static IEnumerable<string> PermissionClaims(IEnumerable<Claim> claims) =>
-        claims.Where(claim => claim.Type == BareProxPermissions.ClaimType).Select(claim => claim.Value);
+    public static IEnumerable<string> PermissionClaims(IEnumerable<Claim> claims)
+    {
+        foreach (var claim in claims)
+        {
+            if (claim.Type == BareProxPermissions.ClaimType && claim.Value != GranularRoleMarker)
+                yield return claim.Value;
+            else if (claim.Type == GranularRoleClaimType && claim.Value == "1")
+                yield return GranularRoleMarker;
+        }
+    }
 
     public static readonly IReadOnlyDictionary<string, string[]> Defaults =
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
@@ -177,8 +276,13 @@ public static class BareProxRoles
             {
                 BareProxPermissions.DashboardView, BareProxPermissions.InfrastructureView,
                 BareProxPermissions.InfrastructureManage, BareProxPermissions.BackupView,
-                BareProxPermissions.MigrationView, BareProxPermissions.MigrationSettingsView,
-                BareProxPermissions.MigrationSettingsManage, BareProxPermissions.MigrationRefresh,
+                BareProxPermissions.MigrationView,
+                BareProxPermissions.MigrationDatastoresManage,
+                BareProxPermissions.MigrationVmidManage,
+                BareProxPermissions.MigrationVCenterManage,
+                BareProxPermissions.MigrationConcurrencyManage,
+                BareProxPermissions.MigrationVerificationManage,
+                BareProxPermissions.MigrationTimeoutsManage, BareProxPermissions.MigrationRefresh,
                 BareProxPermissions.ReportsView
             },
             [BackupOperator] = new[]
@@ -198,8 +302,13 @@ public static class BareProxRoles
             [MigrationOperator] = new[]
             {
                 BareProxPermissions.DashboardView, BareProxPermissions.MigrationView,
-                BareProxPermissions.MigrationManage, BareProxPermissions.MigrationSettingsView,
-                BareProxPermissions.MigrationSettingsManage, BareProxPermissions.MigrationRevert,
+                BareProxPermissions.MigrationManage,
+                BareProxPermissions.MigrationDatastoresManage,
+                BareProxPermissions.MigrationVmidManage,
+                BareProxPermissions.MigrationVCenterManage,
+                BareProxPermissions.MigrationConcurrencyManage,
+                BareProxPermissions.MigrationVerificationManage,
+                BareProxPermissions.MigrationTimeoutsManage, BareProxPermissions.MigrationRevert,
                 BareProxPermissions.MigrationRecover, BareProxPermissions.ReportsView,
                 BareProxPermissions.ReportsSend
             },
@@ -374,9 +483,9 @@ public sealed class BareProxPermissionConvention : IApplicationModelConvention
             },
             "Migration" => name switch
             {
-                "LinuxPackages" or "UploadRhelBundle" or "DownloadRhelBundleScript" or
-                    "RhelDownloadSources" or "VerifyRhelDownloadSource" or "AcquireRhelBundle" or
-                    "RhelAcquisitionProgress" or "RemoveRhelBundle" => BareProxPermissions.SettingsManage,
+                "LinuxPackages" or "DownloadRhelBundleScript" => BareProxPermissions.MigrationLinuxPackagesView,
+                "UploadRhelBundle" or "RhelDownloadSources" or "VerifyRhelDownloadSource" or "AcquireRhelBundle" or
+                    "RhelAcquisitionProgress" or "RemoveRhelBundle" => BareProxPermissions.MigrationLinuxPackagesManage,
                 "Settings" => write ? BareProxPermissions.MigrationSettingsManage :
                     BareProxPermissions.MigrationSettingsView,
                 "ScanRefresh" => BareProxPermissions.MigrationRefresh,
@@ -397,11 +506,11 @@ public sealed class BareProxPermissionConvention : IApplicationModelConvention
             },
             "MigrationAutomationStage" or "MigrationAutomationQueueStage" =>
                 BareProxPermissions.MigrationExecute,
-            "MigrationConcurrency" => BareProxPermissions.MigrationSettingsManage,
+            "MigrationConcurrency" => BareProxPermissions.MigrationConcurrencyManage,
             "MigrationGuest" when name == "SourceNetworks" => BareProxPermissions.MigrationView,
             "MigrationGuest" or "MigrationGuestDiscovery" =>
                 BareProxPermissions.MigrationQueue,
-            "VCenterVerification" => BareProxPermissions.MigrationSettingsManage,
+            "VCenterVerification" => BareProxPermissions.MigrationVCenterManage,
             "MigrationD4SiteTargets" => write ? BareProxPermissions.MigrationExecute :
                 BareProxPermissions.MigrationView,
             "MigrationQueueProgress" => BareProxPermissions.MigrationView,

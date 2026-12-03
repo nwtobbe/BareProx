@@ -84,12 +84,13 @@ internal static class NativeWindowsGuestPrepProgressReader
                 WindowsGuestPrepSelection.Canonical(request.SelectedOperations))) return null;
             var stage = progress.GetProperty("Stage").GetString();
             if (!(request.SelectedOperations is null ? new[] { "scsi", "verify-scsi", "guest-software", "network-capture", "storage-capture", "firstboot" }
-                    : WindowsGuestPrepSelection.InitialStages(request.SelectedOperations)).Contains(stage, StringComparer.Ordinal)) return null;
+                    : WindowsGuestPrepSelection.InitialStages(request.SelectedOperations, request.DeferVirtio)).Contains(stage, StringComparer.Ordinal)) return null;
             var label = stage switch
             {
                 "scsi" => "Injecting VirtIO SCSI driver",
                 "verify-scsi" => "Verifying VirtIO SCSI driver",
-                "guest-software" => "Installing QEMU Guest Agent and VirtIO drivers",
+                "guest-software" => "Installing or verifying QEMU Guest Agent and VirtIO drivers",
+                "legacy-guest-software" => "Preparing Windows Server 2012 R2 guest software",
                 "network-capture" => "Capturing source network settings",
                 "storage-capture" => "Capturing source storage settings",
                 "firstboot" => "Configuring Windows first boot",

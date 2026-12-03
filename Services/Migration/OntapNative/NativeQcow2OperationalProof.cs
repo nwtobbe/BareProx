@@ -41,7 +41,14 @@ public static class NativeQcow2OperationalProof
         long OntapClonedBytes,
         long ExplicitFallbackBytes,
         long Qcow2AllocatedClusters,
-        int CompletedCloneRanges);
+        int CompletedCloneRanges)
+    {
+        // Compatibility only: validate receipts persisted by the retired
+        // experimental sparse conversion. New conversions never set these fields.
+        public long SnapshotProvenZeroBytes { get; init; }
+        public string? SnapshotZeroProofSha256 { get; init; }
+        public Guid? SnapshotZeroProofSnapshotUuid { get; init; }
+    }
 
     public static Receipt Verify(
         IReadOnlyList<ResolvedGuestExtent> logicalSource,

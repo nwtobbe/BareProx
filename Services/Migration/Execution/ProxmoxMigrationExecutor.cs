@@ -574,7 +574,7 @@ namespace BareProx.Services.Migration
                 var desc = FileNamePosix(d.Source ?? "");
 
                 var useIoThread = bus is "scsi" or "virtio";
-                var opts = (useIoThread ? "iothread=1," : "") + "discard=on,ssd=1";
+                var opts = (useIoThread ? "iothread=1," : "") + "ssd=1";
                 if (sizes is not null && sizes.TryGetValue(d, out var bytes))
                     opts += ",size=" + NativeQcow2ProxmoxVmCreator.FormatSize(bytes);
 

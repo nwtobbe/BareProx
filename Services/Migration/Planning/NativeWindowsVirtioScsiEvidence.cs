@@ -271,11 +271,13 @@ internal static class NativeWindowsVirtioScsiEvidence
             output.Report.SourceCaptures, scsiReceipt.SchemaVersion);
     }
 
-    private static bool ValidSourceCaptures(NativeWindowsGuestPrepOutputReader.Capture[]? captures)
+    private static bool ValidSourceCaptures(NativeWindowsGuestPrepOutputReader.Output report)
     {
+        var captures = report.SourceCaptures;
         if (captures is null) return true; // Historical report; do not backfill.
-        if (captures.Length != 2) return false;
-        string[] expected = ["network", "storage"];
+        var expected = new[] { "network", "storage" }.Where(name =>
+            report.Stages.Any(stage => stage.Name == name + "-capture")).ToArray();
+        if (captures.Length != expected.Length) return false;
         for (int i = 0; i < captures.Length; i++)
         {
             var capture = captures[i];
@@ -309,7 +311,7 @@ internal static class NativeWindowsVirtioScsiEvidence
             output.SourceVcenterVmId != plan.VcenterVmId || output.SourceBiosUuid != plan.BiosUuid ||
             output.ExitCode != 0 || output.GuestProcessId <= 0 ||
             !NativeWindowsGuestPrepOutputReader.IsSuccessfulInitial(output.Report) ||
-            !ValidSourceCaptures(output.Report.SourceCaptures) ||
+            !ValidSourceCaptures(output.Report) ||
             prepared.AttemptId != attempt || prepared.QueueId != queueId || prepared.VmId != plan.TargetVmId ||
             prepared.VcenterVmId != output.SourceVcenterVmId || prepared.BiosUuid != output.SourceBiosUuid ||
             prepared.GuestProcessId != output.GuestProcessId || prepared.QueueSha256 != output.QueueSha256 ||

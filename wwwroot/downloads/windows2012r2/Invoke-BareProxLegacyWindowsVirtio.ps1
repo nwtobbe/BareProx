@@ -95,6 +95,50 @@ function Confirm-DriverAndAgent {
     }
 }
 
+# The approved signed SCSI package must still be verified, even if a
+# previous guest-tools installation can be reused.
+function Test-ApprovedStagedDriver {
+    $approved = @(Get-WindowsDriver -Online | Where-Object {
+        $_.OriginalFileName -and [IO.Path]::GetFileName($_.OriginalFileName) -ieq 'vioscsi.inf' -and
+        (Get-FileHash -LiteralPath $_.OriginalFileName).Hash -ceq $assets['vioscsi\vioscsi.inf']
+    })
+    foreach ($driver in $approved) {
+        $folder = Split-Path -Parent $driver.OriginalFileName
+        $sys = Join-Path $folder 'vioscsi.sys'
+        $cat = Join-Path $folder 'vioscsi.cat'
+        if ((Test-Path -LiteralPath $sys -PathType Leaf) -and
+            (Test-Path -LiteralPath $cat -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $sys).Hash -ceq $assets['vioscsi\vioscsi.sys'] -and
+            (Get-FileHash -LiteralPath $cat).Hash -ceq $assets['vioscsi\vioscsi.cat']) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Test-ExistingGuestAgent {
+    $agent = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\QEMU-GA' -ErrorAction SilentlyContinue
+    $service = Get-Service -Name 'QEMU-GA' -ErrorAction SilentlyContinue
+    if (-not $agent -or -not $service -or -not $agent.ImagePath) { return $false }
+    $image = [Environment]::ExpandEnvironmentVariables([string]$agent.ImagePath)
+    if ($image -notmatch '^\s*(?:"([^"]+)"|(.+?\.exe))(?=\s|$)') { return $false }
+    $binary = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+    return ([IO.Path]::IsPathRooted($binary) -and
+        [IO.Path]::GetFileName($binary) -ieq 'qemu-ga.exe' -and
+        (Test-Path -LiteralPath $binary -PathType Leaf))
+}
+
+function Test-ExistingDriverPackage {
+    foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        foreach ($key in @(Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue)) {
+            $name = [string]$key.GetValue('DisplayName')
+            $key.Dispose()
+            if ($name -match 'VirtIO' -and $name -match 'Driver|Guest Tools') { return $true }
+        }
+    }
+    return $false
+}
+
 function Install-GuestTools {
     $exe = Join-Path $staging 'virtio-win-guest-tools.exe'
     $log = Join-Path $staging 'legacy-guest-tools.log'
@@ -177,31 +221,23 @@ try {
     } finally {
         $store.Close()
     }
-    Install-GuestTools
-
-    $approved = @(Get-WindowsDriver -Online | Where-Object {
-        $_.OriginalFileName -and [IO.Path]::GetFileName($_.OriginalFileName) -ieq 'vioscsi.inf' -and
-        (Get-FileHash -LiteralPath $_.OriginalFileName).Hash -ceq $assets['vioscsi\vioscsi.inf']
-    })
-    if ($approved.Count -lt 1) {
-        throw 'The approved signed SCSI driver was not staged. Inspect the guest tools and SetupAPI logs before shutdown.'
+    # The legacy helper uses a pinned bundled installer, not the separate
+    # modern MSIs. Reuse an existing complete installation only if the
+    # exact approved SCSI package and valid agent are both present.
+    $alreadyInstalled = (Test-ExistingGuestAgent) -and (Test-ExistingDriverPackage) -and (Test-ApprovedStagedDriver)
+    if (-not $alreadyInstalled) { Install-GuestTools }
+    if (-not (Test-ApprovedStagedDriver)) {
+        throw 'The driver store lacks the approved SCSI INF, binary or catalog. Inspect the guest tools and SetupAPI logs before shutdown.'
     }
-    $verifiedPackage = $false
-    foreach ($driver in $approved) {
-        $folder = Split-Path -Parent $driver.OriginalFileName
-        $sys = Join-Path $folder 'vioscsi.sys'
-        $cat = Join-Path $folder 'vioscsi.cat'
-        if ((Test-Path -LiteralPath $sys -PathType Leaf) -and
-            (Test-Path -LiteralPath $cat -PathType Leaf) -and
-            (Get-FileHash -LiteralPath $sys).Hash -ceq $assets['vioscsi\vioscsi.sys'] -and
-            (Get-FileHash -LiteralPath $cat).Hash -ceq $assets['vioscsi\vioscsi.cat']) {
-            $verifiedPackage = $true
-            break
-        }
+    if (-not (Test-ExistingGuestAgent)) { throw 'QEMU Guest Agent service or executable is missing after preparation.' }
+    $agent = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\QEMU-GA'
+    if ([int]$agent.Start -ne 2) {
+        Set-Service -Name 'QEMU-GA' -StartupType Automatic -ErrorAction Stop
     }
-    if (-not $verifiedPackage) { throw 'The driver store lacks the approved SCSI binary and catalog.' }
-    [void](Get-Service -Name QEMU-GA)
-    [ordered]@{ Success = $true; Build = 9600; DriverStaged = $true; GuestAgentInstalled = $true } | ConvertTo-Json -Compress
+    $agent = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\QEMU-GA'
+    if ([int]$agent.Start -ne 2) { throw 'QEMU Guest Agent startup type was not verified.' }
+    [ordered]@{ Success = $true; Build = 9600; DriverStaged = $true; GuestAgentInstalled = $true;
+        ExistingInstallationReused = $alreadyInstalled } | ConvertTo-Json -Compress
     exit 0
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)

@@ -70,13 +70,12 @@
                                                    name="Permissions" value="@permission"
                                                    checked="@role.Value.Contains(permission, StringComparer.Ordinal)"
                                                    data-view-permission="@BareProxPermissions.ViewForManage(permission)" />
-                                            <span class="form-check-label small">@permission</span>
+                                            <span class="form-check-label small">@BareProxPermissions.PermissionLabel(permission)</span>
                                         </label>
                                     </div>
                                 }
                                 </div>
-                                <button type="submit" class="btn btn-outline-primary mt-3"
-                                        onclick="return confirm('Update this role for every assigned user?');">
+                                <button type="submit" class="btn btn-outline-primary mt-3">
                                     Save role permissions
                                 </button>
                             </fieldset>
@@ -88,8 +87,60 @@
     </section>
 </div>
 
+<div class="modal fade" id="roleSaveConfirmation" tabindex="-1"
+     aria-labelledby="roleSaveConfirmationTitle" aria-describedby="roleSaveConfirmationMessage" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title h5" id="roleSaveConfirmationTitle">Save role permissions</h2>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <p id="roleSaveConfirmationMessage" class="mb-1">Update this role for every assigned user?</p>
+                <p class="text-muted small mb-0" id="roleSaveConfirmationRole"></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" id="roleSaveConfirmationAccept" class="btn btn-primary">Save permissions</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 @section Scripts {
     <script>
+        const roleConfirmation = document.getElementById('roleSaveConfirmation');
+        const roleConfirmationAccept = document.getElementById('roleSaveConfirmationAccept');
+        const roleConfirmationRole = document.getElementById('roleSaveConfirmationRole');
+        const roleConfirmationModal = bootstrap.Modal.getOrCreateInstance(roleConfirmation);
+        let pendingRoleForm = null;
+        let pendingRoleSubmitter = null;
+        let approvedRoleForm = null;
+
+        roleConfirmation.addEventListener('hidden.bs.modal', () => {
+            const previousSubmitter = pendingRoleSubmitter;
+            pendingRoleForm = null;
+            pendingRoleSubmitter = null;
+            roleConfirmationAccept.disabled = false;
+            previousSubmitter?.focus();
+        });
+        roleConfirmationAccept.addEventListener('click', () => {
+            if (!pendingRoleForm || roleConfirmationAccept.disabled) return;
+            const form = pendingRoleForm;
+            const submitter = pendingRoleSubmitter;
+            roleConfirmationAccept.disabled = true;
+            pendingRoleForm = null;
+            pendingRoleSubmitter = null;
+            approvedRoleForm = form;
+            roleConfirmationModal.hide();
+            try {
+                if (submitter) form.requestSubmit(submitter);
+                else form.requestSubmit();
+            } finally {
+                approvedRoleForm = null;
+            }
+        });
+
         document.querySelectorAll('[data-role-permissions]').forEach(form => {
             const permissions = new Map(
                 Array.from(form.querySelectorAll('input[name="Permissions"]'), checkbox => [checkbox.value, checkbox]));
@@ -120,10 +171,23 @@
                 syncPermissions();
             });
 
-            form.addEventListener('submit', () => permissions.forEach(checkbox => {
-                // A role can already have a granular grant independently of Migration Manage.
-                if (explicitMigrationActions.get(checkbox)) checkbox.disabled = false;
-            }));
+            form.addEventListener('submit', event => {
+                if (approvedRoleForm !== form) {
+                    event.preventDefault();
+                    if (pendingRoleForm) return;
+                    pendingRoleForm = form;
+                    pendingRoleSubmitter = event.submitter;
+                    roleConfirmationRole.textContent = form.elements.namedItem('RoleName').value;
+                    roleConfirmationAccept.disabled = false;
+                    roleConfirmationModal.show(event.submitter);
+                    return;
+                }
+                // Restore explicit action grants only on confirmed submission,
+                // never on Cancel or when the modal is dismissed.
+                permissions.forEach(checkbox => {
+                    if (explicitMigrationActions.get(checkbox)) checkbox.disabled = false;
+                });
+            });
 
             syncPermissions();
         });

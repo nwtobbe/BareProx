@@ -326,8 +326,23 @@ namespace BareProx.Controllers
         [HttpGet("Settings")]
         public async Task<IActionResult> Settings(int? clusterId = null, string? pane = null, CancellationToken ct = default)
         {
-            ViewData["MigrationSettingsPane"] = pane is "datastores" or "vmid" or "vcenter" or
-                "concurrency" or "verification" or "timeouts" ? pane : "datastores";
+            var authorization = HttpContext.RequestServices.GetRequiredService<IAuthorizationService>();
+            if (string.IsNullOrEmpty(pane))
+            {
+                foreach (var candidate in BareProxPermissions.MigrationSettingsPanes)
+                {
+                    if (!(await authorization.AuthorizeAsync(User, null,
+                        BareProxPermissions.MigrationPanePermission(candidate, false)!)).Succeeded) continue;
+                    pane = candidate;
+                    break;
+                }
+            }
+            var permission = BareProxPermissions.MigrationPanePermission(pane, false);
+            if (permission is null || !(await authorization.AuthorizeAsync(User, null, permission)).Succeeded)
+                return Forbid();
+            if (pane == "linuxpackages")
+                return RedirectToAction(nameof(LinuxPackages), new { clusterId });
+            ViewData["MigrationSettingsPane"] = pane;
             // 1) Decide which cluster to show
             var clusterIdToUse = clusterId ?? 0;
 
@@ -470,6 +485,10 @@ namespace BareProx.Controllers
         {
             if (saveSection is not ("datastores" or "vmid" or "vcenter" or "concurrency" or "verification" or "timeouts"))
                 return BadRequest("Select a migration settings section.");
+            var permission = BareProxPermissions.MigrationPanePermission(saveSection, true)!;
+            var authorization = HttpContext.RequestServices.GetRequiredService<IAuthorizationService>();
+            if (!(await authorization.AuthorizeAsync(User, null, permission)).Succeeded)
+                return Forbid();
             ViewData["MigrationSettingsPane"] = saveSection;
             bool saveDatastores = saveSection == "datastores";
             bool saveVCenter = saveSection == "vcenter";

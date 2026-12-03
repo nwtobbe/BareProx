@@ -851,13 +851,24 @@ public sealed class NativeQcow2QueueReportService
                 new SourceCaptureCorrelation(name, "legacy-source-capture-unavailable")).ToArray();
 
         string[] names = ["network", "storage"];
-        if (source.Length != 2 ||
-            source[0]?.Name != names[0] || source[1]?.Name != names[1])
-            throw new InvalidDataException("Original source capture evidence is incomplete.");
+        // Optional captures are independently gated by the pinned selection.
+        // Keep both correlation result slots for historical report consumers,
+        // but do not require a nonexistent capture for an unselected operation.
+        if (source.Length > names.Length ||
+            source.Any(capture => capture is null || !names.Contains(capture.Name, StringComparer.Ordinal)) ||
+            source.Select(capture => capture.Name).Distinct(StringComparer.Ordinal).Count() != source.Length)
+            throw new InvalidDataException("Original source capture evidence is invalid or ambiguous.");
         var results = new SourceCaptureCorrelation[2];
         for (int i = 0; i < names.Length; i++)
         {
-            var original = source[i];
+            var original = source.SingleOrDefault(x => x.Name == names[i]);
+            if (original is null)
+            {
+                var unexpected = target?.Any(x => x.Name == names[i]) == true;
+                results[i] = new SourceCaptureCorrelation(names[i],
+                    unexpected ? "guest-input-differs-from-original" : "source-capture-not-selected");
+                continue;
+            }
             if (original.ByteLength is < 1 or > 8388608 ||
                 original.Sha256 is not { Length: 64 } ||
                 original.Sha256.Any(c => !Uri.IsHexDigit(c) || char.IsLower(c)))

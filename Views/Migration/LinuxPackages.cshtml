@@ -22,7 +22,10 @@
 
 @model IReadOnlyList<BareProx.Controllers.MigrationController.RhelBundleStatus>
 @inject BareProx.Services.IAppTimeZoneService AppTime
+@using BareProx.Services.Security
+@inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
 @{
+    var canManagePackages = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationLinuxPackagesManage)).Succeeded;
     ViewData["Title"] = "Linux offline packages";
     ViewBag.FullWidth = false;
     var clusterId = ViewData["MigrationSettingsClusterId"] as int?;
@@ -56,7 +59,7 @@
                                     <td>@(row.Uploaded ? $"{row.Bytes / (1024m * 1024m):0.0} MiB" : "—")</td>
                                     <td>@(row.UpdatedUtc.HasValue ? AppTime.ConvertUtcToApp(DateTime.SpecifyKind(row.UpdatedUtc.Value, DateTimeKind.Utc)).ToString("yyyy-MM-dd HH:mm") : "—")</td>
                                     <td>
-                                        @if (row.Uploaded && row.UpdatedUtc.HasValue)
+                                        @if (canManagePackages && row.Uploaded && row.UpdatedUtc.HasValue)
                                         {
                                             <form asp-action="RemoveRhelBundle" asp-route-clusterId="@clusterId" method="post" class="d-inline rhel-remove-form">
                                                 @Html.AntiForgeryToken()
@@ -72,6 +75,8 @@
                         </tbody>
                     </table>
                 </div>
+                @if (canManagePackages)
+                {
                 <h3 class="h6 mt-3">Download from VMware VM</h3>
                 <p class="text-muted small">Use the configured vCenter connection and a running entitled RHEL VM. No SSH, QGA installation, subscription changes or reboot.</p>
                 <div class="alert alert-info small" role="note">
@@ -147,6 +152,7 @@
                     <button class="btn btn-primary" type="submit">Upload bundle</button>
                     <p id="rhelUploadStatus" class="small mt-2" role="status"></p>
                 </form>
+                }
             </div>
         </section>
         <section class="card">
@@ -168,6 +174,7 @@
 <script>
 (() => {
     const form = document.getElementById('rhelAcquireForm');
+    if (!form) return;
     const vm = document.getElementById('rhelSourceVm');
     const load = document.getElementById('rhelLoadSources');
     const showAll = document.getElementById('rhelShowAllSources');

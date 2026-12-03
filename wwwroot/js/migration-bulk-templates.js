@@ -717,16 +717,18 @@
             if (!row.feedback?.isConnected) continue;
             const ready = !row.queuedHere && !row.verifying && canQueue(row);
             const blockingError = profileError(row) || mappingError(row);
+            const credentialRequiredMessage = 'Verify guest credentials before queueing.';
             const message = blockingError ||
                 (ready ? automatic(row) ? 'Ready to queue.' :
                     'Ready to queue. Shut down VMware before pressing Play.'
                 : automatic(row) ? renewableProof(row) && !row.renewingProof
                     ? 'Credentials will be rechecked before queueing.'
-                    : 'Verify guest credentials before queueing.'
+                    : credentialRequiredMessage
                     : 'Review the VM and network mappings.');
             if (row.feedback.textContent !== message) row.feedback.textContent = message;
-            row.feedback.className = 'small mb-2 ' +
-                (ready ? 'text-success fw-semibold' :
+            row.feedback.className = message === credentialRequiredMessage
+                ? 'small mb-2 text-muted fw-bold'
+                : 'small mb-2 ' + (ready ? 'text-success fw-semibold' :
                     blockingError ? 'text-danger fw-semibold' : 'text-muted');
         }
         for (const row of pending)

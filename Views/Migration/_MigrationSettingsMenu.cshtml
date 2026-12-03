@@ -28,8 +28,7 @@
     var initialPane = Model;
     var clusterId = ViewData["MigrationSettingsClusterId"] as int?;
     var showLinuxPackages = false;
-    if (User.Identity?.IsAuthenticated == true && User.IsInRole(BareProxRoles.Administrator) &&
-        (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationSettingsManage)).Succeeded)
+    if ((await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationLinuxPackagesView)).Succeeded)
     {
         var config = await VCenterSettings.ReadAsync(Context.RequestAborted);
         showLinuxPackages = !string.IsNullOrWhiteSpace(config.Server) &&
@@ -49,6 +48,7 @@
         <div class="title">Settings</div>
         @foreach (var pane in panes)
         {
+            if (!(await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationPanePermission(pane.Key, false)!)).Succeeded) { continue; }
             <a class="item @(initialPane == pane.Key ? "active" : "")"
                aria-current="@(initialPane == pane.Key ? "page" : null)"
                asp-action="Settings" asp-route-clusterId="@clusterId" asp-route-pane="@pane.Key">

@@ -54,11 +54,19 @@ internal static class NativeWindowsGuestPrepOutputReader
         report.Sha256 is { Length: 64 } && report.Sha256.All(c => Uri.IsHexDigit(c) && !char.IsLower(c)) &&
         (report.SelectedOperations is null || WindowsGuestPrepSelection.Error(report.SelectedOperations) is null) &&
         report.Stages is not null && report.Stages.All(x => x is not null && x.Success && x.ExitCode == 0) &&
-        report.Stages.Select(x => x.Name).SequenceEqual(ExpectedStages(report.SelectedOperations, report.DeferredVirtio));
+        (report.Stages.Select(x => x.Name).SequenceEqual(ExpectedStages(report.SelectedOperations, report.DeferredVirtio)) ||
+         // Historical persisted reports may contain both captures even when
+         // they were not selected. Fresh process output is checked strictly
+         // by Parse against the new selection-specific stage sequence.
+         report.SelectedOperations is not null &&
+         report.Stages.Select(x => x.Name).SequenceEqual(report.DeferredVirtio
+             ? new[] { "legacy-guest-software", "network-capture", "storage-capture", "firstboot" }
+             : InitialStages));
 
     private static string[] ExpectedStages(IReadOnlyList<string>? selected, bool deferred) =>
-        deferred ? ["legacy-guest-software", "network-capture", "storage-capture", "firstboot"] :
-        selected is null ? InitialStages : WindowsGuestPrepSelection.InitialStages(selected);
+        selected is null
+            ? (deferred ? ["legacy-guest-software", "network-capture", "storage-capture", "firstboot"] : InitialStages)
+            : WindowsGuestPrepSelection.InitialStages(selected, deferred);
 
     internal static async Task<Output> ReadInitialAsync(HttpClient vcenter,
         HttpClientHandler transferHandler, NativeQcow2WindowsGuestPrepProcessService.Request request,
@@ -140,6 +148,10 @@ internal static class NativeWindowsGuestPrepOutputReader
             ("network", "network.json"), ("storage", "storage.json")
         })
         {
+            // Read only artifacts produced by a verified stage in this
+            // original execution. A stale unselected capture is not evidence.
+            if (!output.Stages.Any(stage => stage.Name == name + "-capture"))
+                continue;
             var captured = await ReadGuestFileAsync(file, 8 * 1024 * 1024)
                 .ConfigureAwait(false);
             using var json = JsonDocument.Parse(captured, new JsonDocumentOptions { MaxDepth = 48 });
@@ -237,6 +249,25 @@ internal static class NativeWindowsGuestPrepOutputReader
                     if (!valid || !identities.Add(identity) || !sourceNumbers.Add(sourceNumber))
                         throw new InvalidDataException(
                             "Original source storage capture has invalid or duplicated disk identities.");
+                }
+                // Uninitialized disks are separate diagnostics only. They
+                // have no identity suitable for target storage reconciliation.
+                if (root.TryGetProperty("UninitializedDisks", out var rawDisks))
+                {
+                    if (rawDisks.ValueKind != JsonValueKind.Array ||
+                        rawDisks.GetArrayLength() > 4096 - sourceNumbers.Count)
+                        throw new InvalidDataException("Invalid uninitialized disk inventory.");
+                    foreach (var raw in rawDisks.EnumerateArray())
+                    {
+                        Unique(raw);
+                        if (!raw.TryGetProperty("PartitionStyle", out var rawStyle) ||
+                            rawStyle.ValueKind != JsonValueKind.String || rawStyle.GetString() != "RAW" ||
+                            !raw.TryGetProperty("SourceNumber", out var rawNumber) ||
+                            rawNumber.ValueKind != JsonValueKind.Number ||
+                            !rawNumber.TryGetInt32(out var number) || number < 0 ||
+                            !sourceNumbers.Add(number))
+                            throw new InvalidDataException("Invalid or duplicated uninitialized disk inventory.");
+                    }
                 }
                 sourceDiskCount = identities.Count;
             }

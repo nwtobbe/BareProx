@@ -5,9 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),  
 and this project ~adheres to [Semantic Versioning](https://semver.org/).
 
+
+## [2.0.2612.09] - 2026-12-09
+
+### Added
+- More granular control over RBAC / Migration
+
+### Changed
+- .NET updated
+
+### Fixed
+- Removed "discard" on disks during migration.
+
+
 ## [2.0.2612.03] - 2026-12-03
 
-## Added
+### Added
 - SSH key authentication for Proxmox clusters.
 - Automatic generation of dedicated SSH keys during setup.
 - Support for importing, rotating and revoking SSH keys.
@@ -23,14 +36,14 @@ and this project ~adheres to [Semantic Versioning](https://semver.org/).
 
 ## [2.0.2611.29] - 2026-10-29
 
-## Note from the author: 
+### Note from the author: 
 Version 2 is a major release with many new features and changes. 
 I’ve listed the main ones below, and I may have missed a few.
 I haven’t been able to test everything even if I've spent hours/days/weeks on testing, so please report any issues you find. 
 I’ll do my best to fix them as soon as I can. 
 Please note that this application is developed during my spare time.
 
-## Added
+### Added
 - BareProx main
   - New GUI with dark and light themes
   - New Setup wizard for first time users
@@ -78,7 +91,6 @@ Please note that this application is developed during my spare time.
 - Restore to a new VM now lets you choose the VMID
 - The help content is even worse than before, but at least something exists.
 
-
 ### Fixed
 - Security updates.
 - Log rotation not working correctly
@@ -92,7 +104,7 @@ Please note that this application is developed during my spare time.
 
 ## [1.0.2610.21] - 2026-10-21
 
-## Added
+### Added
 - 
 
 ### Changed
@@ -103,7 +115,7 @@ Please note that this application is developed during my spare time.
 
 ## [1.0.2610.18] - 2026-10-18
 
-## Added
+### Added
 - virtio 0.1.302 windows
 - Automated migration for Windows Server 2016, 2019, 2022, and 2025 guests.
 - Overview of migration queue and status of each queued VM.
@@ -118,7 +130,7 @@ Please note that this application is developed during my spare time.
 
 ## [1.0.2610.09] - 2026-10-09
 
-## Added
+### Added
 - Check for dublicate disk ID:s during migration
 
 ### Changed
@@ -132,7 +144,7 @@ Please note that this application is developed during my spare time.
 
 ## [1.0.2604.17] - 2026-04-17
 
-## Added
+### Added
 - Network migration tool on the help page for migration
 
 ### Changed

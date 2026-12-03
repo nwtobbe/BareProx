@@ -82,15 +82,22 @@ public static class WindowsGuestPrepSelection
         if (Canonical(selected) != value) throw new ArgumentException("Guest Prep selection is not canonical.");
         return selected;
     }
-    public static string[] InitialStages(IReadOnlyList<string> selected)
+    public static string[] InitialStages(IReadOnlyList<string> selected, bool deferVirtio = false)
     {
         _ = Canonical(selected);
-        var stages = new List<string> { "scsi", "verify-scsi" };
-        if (selected.Contains("InstallGuestAgentAndDrivers", StringComparer.Ordinal)) stages.Add("guest-software");
-        // Read-only source captures support migration audits even if restoring
-        // them is not selected. The internal runner cleans up the injected
-        // temporary SCSI controller; optional guest repairs are separately gated.
-        stages.AddRange(new[] { "network-capture", "storage-capture", "firstboot" });
+        var stages = deferVirtio
+            ? new List<string> { "legacy-guest-software" }
+            : new List<string> { "scsi", "verify-scsi" };
+        if (!deferVirtio && selected.Contains("InstallGuestAgentAndDrivers", StringComparer.Ordinal))
+            stages.Add("guest-software");
+        if (selected.Contains("PreserveIpAddresses", StringComparer.Ordinal))
+            stages.Add("network-capture");
+        if (selected.Contains("OnlineDisks", StringComparer.Ordinal))
+            stages.Add("storage-capture");
+        // Internal runner verifies the destination and removes the temporary
+        // SCSI device. It needs no optional capture unless the matching
+        // operation was selected.
+        stages.Add("firstboot");
         return stages.ToArray();
     }
     public static string Arguments(IReadOnlyList<string> selected, string staging, bool finalCutover, bool deferVirtio = false)
@@ -106,13 +113,17 @@ public static class WindowsGuestPrepSelection
             result += " --defer-virtio";
         }
         if (finalCutover) return result + " --selected-finalize --shutdown";
-        if (deferVirtio)
-            return result + " --network --firstboot --mapping-json \"" + staging + @"\mac-table.json" + "\"";
-        result += " --virtio-scsi --inf \"" + staging + @"\vioscsi\vioscsi.inf" + "\"";
-        if (selected.Contains("InstallGuestAgentAndDrivers", StringComparer.Ordinal))
-            result += " --virtio-drivers --drivers-msi \"" + staging + @"\virtio-win-gt-x64.msi" +
-                "\" --qemu-agent --agent-msi \"" + staging + @"\qemu-ga-x86_64.msi" + "\"";
-        return result + " --network --firstboot --mapping-json \"" + staging + @"\mac-table.json" +
-            "\" --cleanup-workdir \"" + staging + "\"";
+        if (!deferVirtio)
+        {
+            result += " --virtio-scsi --inf \"" + staging + @"\vioscsi\vioscsi.inf" + "\"";
+            if (selected.Contains("InstallGuestAgentAndDrivers", StringComparer.Ordinal))
+                result += " --virtio-drivers --drivers-msi \"" + staging + @"\virtio-win-gt-x64.msi" +
+                    "\" --qemu-agent --agent-msi \"" + staging + @"\qemu-ga-x86_64.msi" + "\"";
+        }
+        if (selected.Contains("PreserveIpAddresses", StringComparer.Ordinal))
+            result += " --network --mapping-json \"" + staging + @"\mac-table.json" + "\"";
+        result += " --firstboot";
+        if (!deferVirtio) result += " --cleanup-workdir \"" + staging + "\"";
+        return result;
     }
 }

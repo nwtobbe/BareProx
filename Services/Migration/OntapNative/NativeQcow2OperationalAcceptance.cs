@@ -78,6 +78,15 @@ public static class NativeQcow2OperationalAcceptance
             receipt.SourceDataBytes + receipt.GuestZeroBytes != expectedVirtualSize)
             throw new InvalidDataException("Operational proof does not cover the guest disk.");
 
+        if (receipt.SnapshotProvenZeroBytes < 0 ||
+            receipt.SnapshotProvenZeroBytes > receipt.GuestZeroBytes ||
+            (receipt.SnapshotProvenZeroBytes == 0
+                ? receipt.SnapshotZeroProofSha256 is not null || receipt.SnapshotZeroProofSnapshotUuid is not null
+                : receipt.SnapshotZeroProofSnapshotUuid != sourceSnapshot.SnapshotUuid ||
+                  receipt.SnapshotZeroProofSha256 is not { Length: 64 } digest ||
+                  !System.Linq.Enumerable.All(digest, Uri.IsHexDigit)))
+            throw new InvalidDataException("Snapshot-proven QCOW2 zero coverage lacks exact snapshot evidence.");
+
         if (receipt.ExplicitFallbackBytes != 0 ||
             receipt.OntapClonedBytes != receipt.SourceDataBytes ||
             receipt.CompletedCloneRanges < 0)

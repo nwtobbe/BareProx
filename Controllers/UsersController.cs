@@ -117,7 +117,7 @@ public sealed class UsersController : Controller
         {
             RolePermissions = roles,
             AvailablePermissions = BareProxPermissions.All
-                .Where(permission => permission != BareProxPermissions.MigrationConfigure).ToList()
+                .Where(permission => !BareProxPermissions.IsLegacyMigrationSettingsPermission(permission)).ToList()
         });
     }
 
@@ -450,10 +450,9 @@ public sealed class UsersController : Controller
         var desired = (input.Permissions ?? new List<string>())
             .Distinct(StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
         if (desired.Any(permission => !BareProxPermissions.All.Contains(permission, StringComparer.Ordinal) ||
+                                      BareProxPermissions.IsLegacyMigrationSettingsPermission(permission) ||
                                       !BareProxRoles.CanGrant(input.RoleName, permission)))
             return BadRequest("The role cannot grant one or more requested permissions.");
-        if (desired.Remove(BareProxPermissions.MigrationConfigure))
-            desired.Add(BareProxPermissions.MigrationSettingsManage);
         BareProxPermissions.IncludeViewPermissions(desired);
 
         await AdminMutationGate.WaitAsync(ct);
@@ -462,8 +461,8 @@ public sealed class UsersController : Controller
             var role = await _roles.FindByNameAsync(input.RoleName);
             if (role is null) return NotFound();
             OperatorAuditTrail.SetTarget(HttpContext, "Role " + role.Name);
-            var existing = (await _roles.GetClaimsAsync(role))
-                .Where(x => x.Type == BareProxPermissions.ClaimType).ToList();
+            var roleClaims = await _roles.GetClaimsAsync(role);
+            var existing = roleClaims.Where(x => x.Type == BareProxPermissions.ClaimType).ToList();
             await using var tx = await _db.Database.BeginTransactionAsync(ct);
             foreach (var old in existing.Where(c => !desired.Contains(c.Value)))
             {
@@ -478,6 +477,12 @@ public sealed class UsersController : Controller
                     new Claim(BareProxPermissions.ClaimType, permission));
                 if (!added.Succeeded)
                     throw new InvalidOperationException("Failed to add role permission.");
+            }
+            if (!roleClaims.Any(x => x.Type == BareProxRoles.GranularRoleClaimType && x.Value == "1"))
+            {
+                var marked = await _roles.AddClaimAsync(role, new Claim(BareProxRoles.GranularRoleClaimType, "1"));
+                if (!marked.Succeeded)
+                    throw new InvalidOperationException("Failed to mark granular role permissions.");
             }
             await tx.CommitAsync(ct);
             _logger.LogWarning("RBAC role updated actor={ActorId} role={Role} permissions={Permissions}",

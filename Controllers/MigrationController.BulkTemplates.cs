@@ -262,21 +262,30 @@ public partial class MigrationController
     public async Task<IActionResult> BulkTemplateQueuedSources(
         [FromServices] IFeatureService features, [FromServices] BulkTemplateQueueJobs jobs, CancellationToken ct)
     {
-        if (User.Identity?.IsAuthenticated != true) return Forbid();
-        if (!await features.IsEnabledAsync("ExperimentalExtra", ct)) return NotFound();
-        if (_migrationRouting.IsUnavailable)
-            return StatusCode(503, new { ok = false, error = "Migration database is unavailable." });
+        try
+        {
+            if (User.Identity?.IsAuthenticated != true) return Forbid();
+            if (!await features.IsEnabledAsync("ExperimentalExtra", ct)) return NotFound();
+            if (_migrationRouting.IsUnavailable)
+                return StatusCode(503, new { ok = false, error = "Migration database is unavailable." });
 
-        var pending = jobs.PendingSources();
-        var queued = await MigrationDb.Set<MigrationQueueItem>().AsNoTracking()
-            .Where(item => item.Status != "Archived")
-            .Select(item => new { item.VmxPath, item.Uuid })
-            .ToListAsync(ct);
-        // Same live runner flags as QueueState, without its reconciliation side effects.
-        var running = _runner.IsRunning || MigrationAutomationQueueStageController.IsRunning ||
-            MigrationQueueControlGate.NativeRunning || MigrationAutomationQueueStageController.IsNativeDispatchScheduled ||
-            MigrationQueuePlayback.ReadState().Active;
-        return Ok(new { queued, pending, running });
+            var pending = jobs.PendingSources();
+            var queued = await MigrationDb.Set<MigrationQueueItem>().AsNoTracking()
+                .Where(item => item.Status != "Archived")
+                .Select(item => new { item.VmxPath, item.Uuid })
+                .ToListAsync(ct);
+            // Same live runner flags as QueueState, without its reconciliation side effects.
+            var running = _runner.IsRunning || MigrationAutomationQueueStageController.IsRunning ||
+                MigrationQueueControlGate.NativeRunning || MigrationAutomationQueueStageController.IsNativeDispatchScheduled ||
+                MigrationQueuePlayback.ReadState().Active;
+            return Ok(new { queued, pending, running });
+        }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            // A polling request may time out or be canceled when the operator leaves.
+            // Do not report a successful empty ownership snapshot or hide database errors.
+            return StatusCode(499);
+        }
     }
 
     private static bool BulkMappingStillMatchesSource(VmxItemDto source, QueueItemDto request)

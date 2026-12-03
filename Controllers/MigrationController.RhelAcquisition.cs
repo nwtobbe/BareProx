@@ -47,12 +47,12 @@ public partial class MigrationController
     private const string RhelProgressPrefix = "RhelProgress:";
 
     [HttpGet("LinuxPackages/Progress")]
-    [Authorize(Roles = BareProxRoles.Administrator, Policy = BareProxPermissions.SettingsManage)]
+    [Authorize(Policy = BareProxPermissions.MigrationLinuxPackagesManage)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> RhelAcquisitionProgress(string ticket,
         [FromServices] IFeatureService features, [FromServices] IMemoryCache cache, CancellationToken ct)
     {
-        if (!CanAcquireRhel() || RhelActor() is not string actor) return Forbid();
+        if (RhelActor() is not string actor) return Forbid();
         if (!await features.IsEnabledAsync("ExperimentalExtra", ct)) return NotFound();
         if (!Guid.TryParseExact(ticket, "N", out _) ||
             !cache.TryGetValue<RhelProgress>(RhelProgressPrefix + ticket, out var value) ||
@@ -61,14 +61,12 @@ public partial class MigrationController
         return Json(new { ok = true, available = true, stage = value.Stage, done = value.Done, total = value.Total });
     }
 
-    private bool CanAcquireRhel() => User.Identity?.IsAuthenticated == true &&
-        User.IsInRole(BareProxRoles.Administrator);
     private string? RhelActor() => User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
     private static string RhelSettingsHash(VCenterSettingsStore.StoredSettings settings) =>
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(settings)));
 
     [HttpGet("LinuxPackages/Sources")]
-    [Authorize(Roles = BareProxRoles.Administrator, Policy = BareProxPermissions.SettingsManage)]
+    [Authorize(Policy = BareProxPermissions.MigrationLinuxPackagesManage)]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> RhelDownloadSources(
         [FromQuery] bool showAll,
@@ -76,7 +74,6 @@ public partial class MigrationController
         [FromServices] NativeQcow2AuthenticatedVcenterSessionFactory sessions,
         CancellationToken ct)
     {
-        if (!CanAcquireRhel()) return Forbid();
         if (!await features.IsEnabledAsync("ExperimentalExtra", ct)) return NotFound();
         try
         {
@@ -173,7 +170,7 @@ public partial class MigrationController
     }
 
     [HttpPost("LinuxPackages/VerifySource")]
-    [Authorize(Roles = BareProxRoles.Administrator, Policy = BareProxPermissions.SettingsManage)]
+    [Authorize(Policy = BareProxPermissions.MigrationLinuxPackagesManage)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> VerifyRhelDownloadSource(
@@ -183,7 +180,7 @@ public partial class MigrationController
         [FromServices] NativeQcow2AuthenticatedVcenterSessionFactory sessions,
         [FromServices] IMemoryCache cache, CancellationToken ct)
     {
-        if (!CanAcquireRhel() || RhelActor() is not string actor) return Forbid();
+        if (RhelActor() is not string actor) return Forbid();
         if (!await features.IsEnabledAsync("ExperimentalExtra", ct)) return NotFound();
         if (!RhelVmBundleAcquisition.ValidVmId(vmId) || !RhelVmBundleAcquisition.ValidCredentials(username, password) ||
             !RhelVmBundleAcquisition.ValidRepository(baseOs) || !RhelVmBundleAcquisition.ValidRepository(appStream))
@@ -210,7 +207,7 @@ public partial class MigrationController
     }
 
     [HttpPost("LinuxPackages/Acquire")]
-    [Authorize(Roles = BareProxRoles.Administrator, Policy = BareProxPermissions.SettingsManage)]
+    [Authorize(Policy = BareProxPermissions.MigrationLinuxPackagesManage)]
     [ValidateAntiForgeryToken]
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> AcquireRhelBundle(
@@ -220,7 +217,7 @@ public partial class MigrationController
         [FromServices] NativeQcow2AuthenticatedVcenterSessionFactory sessions,
         [FromServices] IWebHostEnvironment environment, [FromServices] IMemoryCache cache, CancellationToken ct)
     {
-        if (!CanAcquireRhel() || RhelActor() is not string actor) return Forbid();
+        if (RhelActor() is not string actor) return Forbid();
         if (!await features.IsEnabledAsync("ExperimentalExtra", ct)) return NotFound();
         if (!reviewed || !Guid.TryParseExact(ticket, "N", out _) ||
             !RhelVmBundleAcquisition.ValidVmId(vmId) || !RhelVmBundleAcquisition.ValidCredentials(username, password) ||
@@ -255,7 +252,7 @@ public partial class MigrationController
                 return BadRequest(new { ok = false, message = "Guest release changed. Verify again." });
             string script = await System.IO.File.ReadAllTextAsync(
                 Path.Combine(environment.WebRootPath, "downloads", "LinuxGuestPrep", "download-rhel-bundle.sh"), token);
-            _logger.LogInformation("Administrator {Actor} authorized RHEL {Release} bundle acquisition from VMware VM {VmId}; attempt {Nonce}.",
+            _logger.LogInformation("Operator {Actor} authorized RHEL {Release} bundle acquisition from VMware VM {VmId}; attempt {Nonce}.",
                 actor, proof.Release, vmId, nonce);
             launchPossible = true;
             bool cleaned = await RhelVmBundleAcquisition.AcquireAsync(session, verified, username, password,

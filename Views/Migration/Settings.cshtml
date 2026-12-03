@@ -25,10 +25,10 @@
 @inject Microsoft.AspNetCore.Authorization.IAuthorizationService Authorization
 @{
     var canViewMigration = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationView)).Succeeded;
-    var canManageMigrationSettings = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationSettingsManage)).Succeeded;
     ViewData["Title"] = "Migration Settings";
     ViewBag.FullWidth = false;
     var initialPane = ViewData["MigrationSettingsPane"] as string ?? "datastores";
+    var canManageMigrationSettings = (await Authorization.AuthorizeAsync(User, null, BareProxPermissions.MigrationPanePermission(initialPane, true)!)).Succeeded;
     ViewData["MigrationSettingsClusterId"] = Model.SelectedClusterId;
     // The controller supplies the saved wave size, or 1 on first setup.
     // On validation errors, ModelState and the posted model retain the user's selection.
@@ -299,7 +299,10 @@
                 <span aria-hidden="true">✓</span><span class="visually-hidden">@ok</span>
             </span>
         }
-        <button type="submit" class="btn btn-primary">Save</button>
+        @if (canManageMigrationSettings)
+        {
+            <button type="submit" class="btn btn-primary">Save</button>
+        }
         @if (canViewMigration)
         {
             <a asp-action="Migrate" class="btn btn-outline-secondary">Back to Migrate</a>
